@@ -14,7 +14,8 @@ use relate_model::EntityKind;
 
 use crate::ctx::ExecCtx;
 use crate::exec::candidates::{
-    index_population, ranked_candidates, resolve_search_index, TopWindow,
+    expect_enumerated_candidate, index_population, ranked_candidates, resolve_search_index,
+    TopWindow,
 };
 use crate::exec::ddl_options::index_config;
 use crate::exec::search_filters::{
@@ -23,7 +24,9 @@ use crate::exec::search_filters::{
 use crate::overlay::ExecGraph;
 use crate::row::Row;
 use crate::vector_config::{StorableMetric, StoredVectorConfig};
-use crate::vector_similarity::{similarity_values, value_coord, value_coords, PreparedQuery};
+use crate::vector_similarity::{
+    similarity_row, similarity_values, value_coord, value_coords, PreparedQuery,
+};
 
 pub(crate) fn vector_operand(value: &Value) -> Result<Option<Vec<f64>>> {
     let values = match value {
@@ -177,6 +180,11 @@ pub(crate) fn scan_candidates(
     // The per-search query facts (ADR-0256 hoist, stellar round 2 bundle):
     // norm and zero-guard are shared by every candidate's cosine.
     let prepared = PreparedQuery::prepare(query);
+    // ADR-XXXX: the packed matrix answers when it can serve this view
+    // exactly; otherwise the `Value` scan below runs unchanged.
+    if let Some(top) = matrix_window(graph, scan, &prepared, query.len(), limit, filters) {
+        return Ok(ranked_candidates(graph, kind, top?.into_sorted_rows()));
+    }
     // ADR-0256: the unfiltered path never materializes a `Value` per scored
     // candidate — only the ≤ limit survivors become entities below.
     // Filtered (CIP-235 `WITH`) searches still evaluate properties per
@@ -218,6 +226,62 @@ pub(crate) fn scan_candidates(
     // (exec::candidates), with the kind the caller passed.
     let candidates = ranked_candidates(graph, kind, top.into_sorted_rows());
     Ok(candidates)
+}
+
+/// The packed-matrix scan (ADR-XXXX): the same top-k window the `Value`
+/// scan fills, from the node index's packed `f32` rows. `None` when the
+/// matrix cannot serve this search exactly — a relationship or
+/// multi-label index, or a view with uncommitted writes of its own — or
+/// declines it ([`crate::graph::Graph::with_vector_matrix`]); the caller
+/// then scans `Value`s.
+///
+/// Filters keep their pre-ranking semantics: a row is scored first, and
+/// only a row the window would retain has its properties read and its
+/// filters checked, so a row that fails never enters the window and the
+/// next-best passing rows fill it — the `Value` scan's answer, without
+/// reading the properties of rows that could not place.
+fn matrix_window(
+    graph: &ExecGraph<'_>,
+    scan: &VectorScan,
+    prepared: &PreparedQuery<'_>,
+    dim: usize,
+    limit: usize,
+    filters: &[PreparedSearchFilter<'_>],
+) -> Option<Result<TopWindow>> {
+    let VectorScan {
+        detail,
+        property,
+        metric,
+    } = scan;
+    let [label] = detail.labels.as_slice() else {
+        return None;
+    };
+    if detail.relationship || !graph.has_no_pending_writes() {
+        return None;
+    }
+    graph
+        .base()
+        .with_vector_matrix(label, property, graph.snapshot_ts(), dim, |matrix| {
+            let mut top = TopWindow::new(0, limit);
+            for (id, row) in matrix.rows() {
+                let Some(score) = similarity_row(*metric, prepared, row) else {
+                    continue;
+                };
+                if !filters.is_empty() {
+                    if !top.admits(score, id) {
+                        continue;
+                    }
+                    // The matrix serves this snapshot, so the row's node is
+                    // visible in it.
+                    let node = expect_enumerated_candidate(graph.node(id), id);
+                    if !search_filter_passes(graph, id, &node.properties, filters)? {
+                        continue;
+                    }
+                }
+                top.push(score, id);
+            }
+            Ok(top)
+        })
 }
 
 #[cfg(test)]

@@ -59,6 +59,84 @@ pub(crate) fn similarity_values(
     }
 }
 
+/// The scan score of one packed `f32` row (the vector matrix, ADR-XXXX):
+/// [`similarity_values`]' twin over a row packed from an f32-exact
+/// `VECTOR`. Each coordinate widens to the same `f64` the `Value` walk
+/// reads, and the lanes, accumulation order and rounding chain are the
+/// `Value` kernels' own, so the score is bit-identical. The row was
+/// finiteness-checked when it was packed; the skip contracts left here are
+/// the query's length and zero guards and the all-zero cosine candidate.
+pub(crate) fn similarity_row(
+    metric: StorableMetric,
+    query: &PreparedQuery<'_>,
+    row: &[f32],
+) -> Option<f64> {
+    if query.coords.is_empty() || query.coords.len() != row.len() {
+        return None;
+    }
+    match metric {
+        StorableMetric::Cosine if query.zero => None,
+        StorableMetric::Cosine => {
+            let cos = round_f32(cosine_raw_row(query.coords, query.norm, row)?);
+            Some(round_f32((cos + 1.0) / 2.0))
+        }
+        StorableMetric::Euclidean => Some(round_f32(
+            1.0 / (1.0 + euclidean_squared_raw_row(query.coords, row)),
+        )),
+    }
+}
+
+/// [`cosine_raw_values`] over a packed row: the same eight dot lanes and
+/// eight candidate-norm lanes, the same tail, the same zero guard.
+fn cosine_raw_row(query: &[f64], query_norm: f64, row: &[f32]) -> Option<f64> {
+    let mut dot = [0.0f64; 8];
+    let mut norm = [0.0f64; 8];
+    let mut any_nonzero = false;
+    let mut i = 0;
+    while i + 8 <= row.len() {
+        for lane in 0..8 {
+            let c = f64::from(row[i + lane]);
+            dot[lane] += query[i + lane] * c;
+            norm[lane] += c * c;
+            any_nonzero |= c != 0.0;
+        }
+        i += 8;
+    }
+    let mut dot_sum: f64 = dot.iter().sum();
+    let mut norm_sum: f64 = norm.iter().sum();
+    while i < row.len() {
+        let c = f64::from(row[i]);
+        dot_sum += query[i] * c;
+        norm_sum += c * c;
+        any_nonzero |= c != 0.0;
+        i += 1;
+    }
+    if !any_nonzero {
+        return None;
+    }
+    Some(dot_sum / (query_norm * norm_sum.sqrt()))
+}
+
+/// [`euclidean_squared_raw_values`] over a packed row.
+fn euclidean_squared_raw_row(query: &[f64], row: &[f32]) -> f64 {
+    let mut dist = [0.0f64; 8];
+    let mut i = 0;
+    while i + 8 <= row.len() {
+        for lane in 0..8 {
+            let d = query[i + lane] - f64::from(row[i + lane]);
+            dist[lane] += d * d;
+        }
+        i += 8;
+    }
+    let mut dist_sum: f64 = dist.iter().sum();
+    while i < row.len() {
+        let d = query[i] - f64::from(row[i]);
+        dist_sum += d * d;
+        i += 1;
+    }
+    dist_sum
+}
+
 /// The CIP-121 cosine score for the scan path (ADR-0256), with the
 /// float32-rounded `(cos + 1) / 2` chain the pre-ADR-0256 kernel applied.
 /// Private: the dispatch in [`similarity_values`] is the module's one
@@ -260,6 +338,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-XXXX: a packed f32 row scores bit-identically to the same
+    /// coordinates walked as `Value`s, for both metrics, across aligned and
+    /// tail-carrying lengths, scales, and an all-zero row.
+    #[test]
+    fn packed_row_kernels_match_value_kernels_bit_for_bit() {
+        let dims = [1, 2, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 384, 1536];
+        let mut state = 0x0dd_ba11_cafe_f00du64;
+        for metric in [StorableMetric::Cosine, StorableMetric::Euclidean] {
+            for &d in &dims {
+                for trial in 0..100 {
+                    let scale = [1e-8, 1e-3, 1.0, 1e3][trial % 4];
+                    let query: Vec<f64> = (0..d).map(|_| lcg(&mut state) * scale).collect();
+                    // Candidates are f32-exact, as a FLOAT32 VECTOR stores them.
+                    let row: Vec<f32> = if trial == 0 {
+                        vec![0.0; d]
+                    } else {
+                        (0..d).map(|_| (lcg(&mut state) * scale) as f32).collect()
+                    };
+                    let widened: Vec<f64> = row.iter().map(|&c| f64::from(c)).collect();
+                    let values = Value::List(value_list(&widened));
+                    let coords = value_coords(&values).expect("list coordinates");
+                    let prepared = PreparedQuery::prepare(&query);
+                    let from_values = similarity_values(metric, &prepared, coords);
+                    let from_row = similarity_row(metric, &prepared, &row);
+                    assert_eq!(
+                        from_values.map(f64::to_bits),
+                        from_row.map(f64::to_bits),
+                        "{metric:?} d={d} trial={trial}"
+                    );
+                }
+            }
+        }
+        let prepared = PreparedQuery::prepare(&[1.0, 2.0]);
+        assert!(
+            similarity_row(StorableMetric::Cosine, &prepared, &[1.0]).is_none(),
+            "length mismatch skips"
+        );
+        let zero_query = PreparedQuery::prepare(&[0.0, 0.0]);
+        assert!(
+            similarity_row(StorableMetric::Cosine, &zero_query, &[1.0, 1.0]).is_none(),
+            "zero query skips cosine"
+        );
     }
 
     /// The `Value` kernels keep `vector_operand`'s skip contracts: a

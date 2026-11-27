@@ -347,7 +347,7 @@ impl TopWindow {
     /// Equal (score, id) pairs never displace each other; ids are unique per
     /// candidate so an equal-ranked push is always the same candidate.
     pub(crate) fn push(&mut self, score: f64, id: i64) {
-        if self.window == 0 {
+        if !self.admits(score, id) {
             return;
         }
         let candidate = Ranked { score, id };
@@ -362,6 +362,21 @@ impl TopWindow {
             if candidate > worst.0 {
                 *worst = Reverse(candidate);
             }
+        }
+    }
+
+    /// Whether [`push`](Self::push) would retain `(score, id)` now: the
+    /// window has room, or the candidate beats the worst retained entry.
+    /// [`push`](Self::push)'s own gate, so a scan can skip per-candidate
+    /// work (a filter's property reads, ADR-XXXX) for a candidate the window
+    /// would drop anyway — the answer is the same either way.
+    pub(crate) fn admits(&self, score: f64, id: i64) -> bool {
+        if self.window == 0 {
+            return false;
+        }
+        match self.worst_first.peek() {
+            Some(worst) if self.worst_first.len() >= self.window => Ranked { score, id } > worst.0,
+            _ => true,
         }
     }
 
