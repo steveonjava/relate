@@ -466,10 +466,10 @@ mod tests {
                 Value::Bool(true),
                 Value::String("abc".into()),
                 Value::Map(std::collections::BTreeMap::new().into()),
-                Value::Vector {
-                    coord: relate_core::VectorCoordKind::Float64,
-                    values: vec![Value::Float(1.0)].into(),
-                },
+                Value::vector(
+                    relate_core::VectorCoordKind::Float64,
+                    vec![Value::Float(1.0)],
+                ),
             ] {
                 let error = builtin(&graph, name, vec![bad]).unwrap_err();
                 assert_invalid_argument(error, "LIST<ANY>");
@@ -495,10 +495,10 @@ mod tests {
             Value::Int(1),
             Value::Bool(true),
             Value::Map(std::collections::BTreeMap::new().into()),
-            Value::Vector {
-                coord: relate_core::VectorCoordKind::Float64,
-                values: vec![Value::Float(1.0)].into(),
-            },
+            Value::vector(
+                relate_core::VectorCoordKind::Float64,
+                vec![Value::Float(1.0)],
+            ),
         ] {
             let error = bi_reverse(&graph, "reverse", vec![bad]).unwrap_err();
             assert_invalid_argument(error, "STRING or LIST<ANY>");
@@ -528,10 +528,10 @@ mod tests {
             bi_size(
                 &graph,
                 "size",
-                vec![Value::Vector {
-                    coord: relate_core::VectorCoordKind::Float64,
-                    values: vec![Value::Float(1.0), Value::Float(2.0)].into(),
-                }]
+                vec![Value::vector(
+                    relate_core::VectorCoordKind::Float64,
+                    vec![Value::Float(1.0), Value::Float(2.0)]
+                )]
             )
             .unwrap(),
             Value::Int(2)

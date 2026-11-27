@@ -162,6 +162,7 @@ mod uuid_label_predicates;
 mod vector_matrix_differential;
 mod vector_quantization_type;
 mod vector_search_candidates;
+mod vector_values_packed;
 mod wal_payload_limit;
 mod with_map_projection;
 mod with_where_after_page;

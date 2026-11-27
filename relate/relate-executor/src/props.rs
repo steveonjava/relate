@@ -236,11 +236,10 @@ mod tests {
         }))
         .is_ok());
         assert!(check_property_value(&Value::Point(PointValue::cartesian_2d(1.0, 2.0))).is_ok());
-        assert!(check_property_value(&Value::Vector {
-            coord: VectorCoordKind::Int8,
-            values: vec![Value::Int(1)].into(),
-        })
-        .is_ok());
+        assert!(
+            check_property_value(&Value::vector(VectorCoordKind::Int8, vec![Value::Int(1)]))
+                .is_ok()
+        );
 
         // Homogeneous scalar lists store; a list holding null, a mixed
         // non-numeric list and a nested scalar list do not.

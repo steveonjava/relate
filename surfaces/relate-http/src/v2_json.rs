@@ -399,7 +399,7 @@ pub(crate) fn carries_entity(value: &relate::Value) -> bool {
         // The plain form descends into a vector's values; the typed form
         // spells them as numbers. A vector holds numbers by construction, so
         // this is honest against the writer either way.
-        V::Vector { values, .. } => values.iter().any(carries_entity),
+        V::Vector { values, .. } => values.iter().any(|v| carries_entity(&v)),
         V::Null
         | V::Bool(_)
         | V::Int(_)

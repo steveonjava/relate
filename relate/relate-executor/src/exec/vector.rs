@@ -29,27 +29,30 @@ use crate::vector_similarity::{
 };
 
 pub(crate) fn vector_operand(value: &Value) -> Result<Option<Vec<f64>>> {
-    let values = match value {
+    let coords: Vec<Option<f64>> = match value {
         Value::Null => return Ok(None),
-        Value::Vector { values, .. } | Value::List(values) => values,
+        Value::List(values) => values.iter().map(value_coord).collect(),
+        Value::Vector { values, .. } => values.iter().map(|v| value_coord(&v)).collect(),
         _ => {
             return Err(Error::ty(
                 "InvalidValueType: vector search requires a numeric list or VECTOR",
             ))
         }
     };
-    if values.is_empty() {
+    if coords.is_empty() {
         return Err(Error::ty(
             "InvalidValueType: vector search requires a non-empty vector",
         ));
     }
-    let mut out = Vec::with_capacity(values.len());
-    for value in values.iter() {
-        out.push(value_coord(value).ok_or_else(|| {
-            Error::ty("InvalidValueType: vector coordinates must be finite numbers")
-        })?);
-    }
-    Ok(Some(out))
+    coords
+        .into_iter()
+        .map(|coord| {
+            coord.ok_or_else(|| {
+                Error::ty("InvalidValueType: vector coordinates must be finite numbers")
+            })
+        })
+        .collect::<Result<Vec<f64>>>()
+        .map(Some)
 }
 
 /// One drift contract for every invalid stored index option: the

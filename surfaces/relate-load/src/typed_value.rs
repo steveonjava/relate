@@ -198,10 +198,7 @@ fn vector(payload: &Json, tag: &str) -> Result<Value, DecodeError> {
         };
         values.push(value);
     }
-    Ok(Value::Vector {
-        coord,
-        values: values.into(),
-    })
+    Ok(Value::vector(coord, values))
 }
 
 fn list(payload: &Json, tag: &str) -> Result<Value, DecodeError> {

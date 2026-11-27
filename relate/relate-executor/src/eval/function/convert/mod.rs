@@ -132,7 +132,9 @@ fn convert_list(vals: &[Value], projection: ListProjection) -> Result<Value> {
     let coerce_float = |v: &Value| v.as_number().map(Value::Float).unwrap_or(Value::Null);
     let items: Cow<'_, [Value]> = match value {
         Value::List(xs) => Cow::Borrowed(xs.as_slice()),
-        Value::Vector { values, .. } => Cow::Owned(values.iter().map(coerce_float).collect()),
+        Value::Vector { values, .. } => {
+            Cow::Owned(values.iter().map(|v| coerce_float(&v)).collect())
+        }
         _ => return Err(Error::ty("list conversion requires a list or vector")),
     };
     let converted = items

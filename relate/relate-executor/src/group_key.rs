@@ -285,7 +285,7 @@ fn norm(v: &Value) -> Norm {
             // `vector([1], ...)` ≡ `vector([1.0], ...)` — the same
             // elementwise-exact rule `eq_non_null` applies.
             coord: *coord,
-            values: values.iter().map(norm).collect(),
+            values: values.iter().map(|v| norm(&v)).collect(),
         },
     }
 }
@@ -468,7 +468,7 @@ fn value_any(value: &Value, leaf: &impl Fn(&Value) -> bool) -> bool {
         || match value {
             Value::List(items) => items.iter().any(|item| value_any(item, leaf)),
             Value::Map(m) => m.values().any(|item| value_any(item, leaf)),
-            Value::Vector { values, .. } => values.iter().any(|item| value_any(item, leaf)),
+            Value::Vector { values, .. } => values.iter().any(|item| value_any(&item, leaf)),
             Value::Null
             | Value::Bool(_)
             | Value::Int(_)

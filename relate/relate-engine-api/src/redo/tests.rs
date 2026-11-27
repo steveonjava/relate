@@ -388,10 +388,10 @@ fn golden_values() -> Vec<(&'static str, Value)> {
         ("null", Value::Null),
         (
             "vector",
-            Value::Vector {
-                coord: relate_core::VectorCoordKind::Float64,
-                values: vec![Value::Int(1), Value::Float(2.5)].into(),
-            },
+            Value::vector(
+                relate_core::VectorCoordKind::Float64,
+                vec![Value::Int(1), Value::Float(2.5)],
+            ),
         ),
         (
             "nested_list",

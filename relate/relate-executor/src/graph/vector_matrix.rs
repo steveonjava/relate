@@ -223,19 +223,37 @@ impl VectorMatrix {
 
 /// Pack one property value as the `Value` scan would read it.
 fn pack_value(value: &Value, dim: usize) -> Packed {
-    let coords = match value {
-        Value::Vector { values, .. } | Value::List(values) => values,
-        _ => return Packed::Skip,
-    };
-    if coords.len() != dim {
-        return Packed::Skip;
+    match value {
+        Value::Vector { values, .. } => {
+            if values.len() != dim {
+                return Packed::Skip;
+            }
+            // A packed FLOAT32 vector is already the row (ADR-XXXY); the
+            // scan's one remaining skip rule is a non-finite coordinate.
+            if let Some(row) = values.as_f32() {
+                return if row.iter().all(|c| c.is_finite()) {
+                    Packed::Row(row.to_vec())
+                } else {
+                    Packed::Skip
+                };
+            }
+            pack_coords(values.iter().map(|v| value_coord(&v)), dim)
+        }
+        Value::List(values) if values.len() == dim => {
+            pack_coords(values.iter().map(value_coord), dim)
+        }
+        _ => Packed::Skip,
     }
+}
+
+/// Pack coordinates read by the scan's own rule (`value_coord`): a
+/// non-number or non-finite coordinate skips the whole candidate there, so
+/// here; one that does not survive `f32` makes the carrier inexact.
+fn pack_coords(coords: impl Iterator<Item = Option<f64>>, dim: usize) -> Packed {
     let mut row = Vec::with_capacity(dim);
     let mut exact = true;
-    for coord in coords.iter() {
-        // `value_coord` is the scan's own coordinate read: a non-number or
-        // non-finite coordinate skips the whole candidate there, so here.
-        let Some(c) = value_coord(coord) else {
+    for coord in coords {
+        let Some(c) = coord else {
             return Packed::Skip;
         };
         let narrowed = c as f32;

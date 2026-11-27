@@ -551,7 +551,7 @@ fn mix_value(hash: &mut u64, value: &Value) {
             mix(hash, b"vector");
             mix(hash, &format!("{coord:?}").into_bytes());
             for value in values.iter() {
-                mix_value(hash, value);
+                mix_value(hash, &value);
             }
         }
     }

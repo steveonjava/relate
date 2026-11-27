@@ -46,8 +46,11 @@ fn wrap_acc_once(acc: Value, acc_depth: &mut u32) -> Result<Value> {
 fn accumulator_allocation_bytes(value: &Value) -> u64 {
     use crate::workspace::buffer_bytes;
     match value {
-        Value::List(xs) | Value::Vector { values: xs, .. } => {
-            buffer_bytes(xs.len(), std::mem::size_of::<Value>() as u64)
+        Value::List(xs) => buffer_bytes(xs.len(), std::mem::size_of::<Value>() as u64),
+        // The figure a vector of `Value` slots charged before packing
+        // (ADR-XXXY keeps the memory figures unchanged).
+        Value::Vector { values, .. } => {
+            buffer_bytes(values.len(), std::mem::size_of::<Value>() as u64)
         }
         Value::Map(entries) => crate::workspace::map_entries_bytes(entries.len()),
         Value::String(text) => relate_core::str_logical_bytes(text),

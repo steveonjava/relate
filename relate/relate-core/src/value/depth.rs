@@ -85,6 +85,9 @@ pub(super) fn payload_key<T: ?Sized>(payload: &Arc<T>) -> PayloadKey {
 /// stays O(distinct payloads), never O(expanded edges).
 enum Children<'a> {
     Values(std::slice::Iter<'a, Value>),
+    /// A packed vector's coordinates: all numbers, so leaves. The walk only
+    /// needs one leaf per coordinate, never the coordinate itself.
+    Leaves(usize),
     MapValues(std::collections::btree_map::Values<'a, String, Value>),
     PropValues(PropValues<'a>),
     Path {
@@ -93,6 +96,10 @@ enum Children<'a> {
         current: Option<PropValues<'a>>,
     },
 }
+
+/// The stand-in child for a packed vector coordinate: a number is a leaf at
+/// every depth, whatever its value.
+static SCALAR_LEAF: Value = Value::Int(0);
 
 /// `PropertyMap` entry values: the depth walk only needs the value half.
 type PropValues<'a> =
@@ -112,6 +119,13 @@ impl<'a> Iterator for Children<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Children::Values(items) => items.next(),
+            Children::Leaves(left) => {
+                if *left == 0 {
+                    return None;
+                }
+                *left -= 1;
+                Some(&SCALAR_LEAF)
+            }
             Children::MapValues(values) => values.next(),
             Children::PropValues(values) => values.next(),
             Children::Path {
@@ -146,9 +160,14 @@ impl<'a> Iterator for Children<'a> {
 /// non-exhaustive-match compile error at this one classification site.
 fn container(value: &Value) -> Option<(PayloadKey, Children<'_>)> {
     match value {
-        Value::List(xs) | Value::Vector { values: xs, .. } => {
-            Some((payload_key(xs), Children::Values(xs.iter())))
-        }
+        Value::List(xs) => Some((payload_key(xs), Children::Values(xs.iter()))),
+        Value::Vector { values, .. } => Some((
+            payload_key(values),
+            match &**values {
+                super::VectorData::Values(xs) => Children::Values(xs.iter()),
+                packed => Children::Leaves(packed.len()),
+            },
+        )),
         Value::Map(map) => Some((payload_key(map), Children::MapValues(map.values()))),
         Value::Node(node) => Some((
             payload_key(node),

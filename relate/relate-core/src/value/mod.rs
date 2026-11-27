@@ -15,10 +15,12 @@ mod depth;
 mod json;
 mod ordering;
 mod props;
+mod vector_data;
 pub(crate) use depth::{descends, DEPTH_LIMIT_MARKER};
 pub use depth::{next_depth, value_depth_exceeded, MAX_VALUE_DEPTH};
 pub use json::{tagged_str, TaggedStr};
 pub use props::PropertyMap;
+pub use vector_data::VectorData;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -62,9 +64,11 @@ pub enum Value {
     /// hyphenated string (`to_display_string`/`iso`-style bare form) and
     /// constructible from a string or two 64-bit halves.
     Uuid(u128),
+    /// A typed vector. Coordinates are packed by type (`VectorData`,
+    /// ADR-XXXY); build one with [`Value::vector`].
     Vector {
         coord: VectorCoordKind,
-        values: Arc<Vec<Value>>,
+        values: Arc<VectorData>,
     },
     /// A byte array (ADR-0327). Statement-scoped: it enters only as a query
     /// parameter (Bolt PackStream Bytes) and flows through expressions,
@@ -72,6 +76,10 @@ pub enum Value {
     /// typed `TypeError`. Shared payload like `String` (ADR-0170).
     Bytes(Arc<[u8]>),
 }
+
+// A packed vector is a thin `Arc` like every other shared payload, so it
+// does not grow the value slot every row, map entry and list element pays.
+const _: () = assert!(std::mem::size_of::<Value>() == 48);
 
 // Query results cross worker threads, so the shared payloads must keep
 // `Value: Send + Sync` (ADR-0170).
@@ -260,6 +268,16 @@ pub fn bytes_logical_bytes(payload: &[u8]) -> u64 {
 }
 
 impl Value {
+    /// The one vector constructor (ADR-0424 Decision 2): packs `values` for
+    /// `coord` when every coordinate survives packing exactly, and keeps them
+    /// as given otherwise ([`VectorData::pack`]).
+    pub fn vector(coord: VectorCoordKind, values: Vec<Value>) -> Value {
+        Value::Vector {
+            coord,
+            values: Arc::new(VectorData::pack(coord, values)),
+        }
+    }
+
     /// Share one node across every row that clones this value.
     pub fn from_node(node: Node) -> Self {
         Value::Node(Arc::new(node))
@@ -314,7 +332,15 @@ impl Value {
             Value::Int(_) | Value::Float(_) => add_bytes(acc, 8, budget),
             Value::String(s) => add_str_bytes(s, acc, budget),
             Value::Bytes(b) => add_payload_bytes(b, acc, budget),
-            Value::List(xs) | Value::Vector { values: xs, .. } => {
+            Value::List(xs) => memo.open(depth, xs, acc, budget, |memo, acc, next| {
+                add_bytes(acc, 16, budget)?;
+                xs.iter()
+                    .try_for_each(|x| x.add_logical_bytes(acc, budget, next, memo))
+            }),
+            // The ADR-0042 logical figure is unchanged by packing (ADR-XXXY):
+            // 16 for the container plus each coordinate's own figure, so a
+            // memory limit admits exactly what it admitted before.
+            Value::Vector { values: xs, .. } => {
                 memo.open(depth, xs, acc, budget, |memo, acc, next| {
                     add_bytes(acc, 16, budget)?;
                     xs.iter()

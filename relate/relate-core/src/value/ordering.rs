@@ -58,11 +58,18 @@ where
 /// Elementwise [`Value::eq_non_null`] over two same-length sequences — the
 /// one list/vector element comparison in [`Value::eq_non_null`]. `depth` is
 /// the container level of the elements; the ADR-0462 guard caps the walk.
-fn elementwise_eq(a: &[Value], b: &[Value], depth: u32) -> bool {
+fn elementwise_eq<A, B>(
+    a: impl ExactSizeIterator<Item = A>,
+    b: impl ExactSizeIterator<Item = B>,
+    depth: u32,
+) -> bool
+where
+    A: std::borrow::Borrow<Value>,
+    B: std::borrow::Borrow<Value>,
+{
     a.len() == b.len()
-        && a.iter()
-            .zip(b.iter())
-            .all(|(x, y)| x.eq_non_null_at(y, depth))
+        && a.zip(b)
+            .all(|(x, y)| x.borrow().eq_non_null_at(y.borrow(), depth))
 }
 
 /// The size-then-keys prefix both map comparators share: size first, then
@@ -223,7 +230,9 @@ impl Value {
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Bytes(a), Value::Bytes(b)) => a == b,
             (Value::Uuid(a), Value::Uuid(b)) => a == b,
-            (Value::List(a), Value::List(b)) if descends(depth) => elementwise_eq(a, b, depth + 1),
+            (Value::List(a), Value::List(b)) if descends(depth) => {
+                elementwise_eq(a.iter(), b.iter(), depth + 1)
+            }
             (Value::Map(a), Value::Map(b)) if descends(depth) => {
                 a.len() == b.len()
                     && a.iter()
@@ -251,7 +260,7 @@ impl Value {
                 // is variant-strict (`Int(1)` vs `Float(1.0)` differs), which
                 // disagreed with the equivalence keys' numeric normalization
                 // of vector elements.
-                ac == bc && elementwise_eq(av, bv, depth + 1)
+                ac == bc && elementwise_eq(av.iter(), bv.iter(), depth + 1)
             }
             _ => false,
         }
@@ -378,7 +387,7 @@ impl Value {
                     bv.iter(),
                     Ordering::Equal,
                     Ordering::Equal,
-                    |x, y| x.order_by_cmp_at(y, depth + 1),
+                    |x: Value, y: Value| x.order_by_cmp_at(&y, depth + 1),
                 )
             }
             // The same-rank scalars (numbers across int/float, strings,

@@ -45,11 +45,14 @@ fn materialize_passes_entity_free_payloads_through() {
     };
     assert!(Arc::ptr_eq(&out, &m));
 
-    let values: Arc<Vec<Value>> = Arc::new(vec![Value::Float(1.0), Value::Float(2.0)]);
-    let vector = Value::Vector {
-        coord: relate_core::VectorCoordKind::Float64,
-        values: Arc::clone(&values),
+    let vector = Value::vector(
+        relate_core::VectorCoordKind::Float64,
+        vec![Value::Float(1.0), Value::Float(2.0)],
+    );
+    let Value::Vector { values, .. } = &vector else {
+        unreachable!("Value::vector builds a vector");
     };
+    let values = Arc::clone(values);
     let Value::Vector { values: out, .. } =
         view.materialize_cached(vector, &mut MaterializeCache::default())
     else {

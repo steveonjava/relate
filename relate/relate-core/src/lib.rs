@@ -87,7 +87,7 @@ pub use value::{
     bytes_logical_bytes, logical_bytes_within, logical_bytes_within_memo, next_depth,
     point_component, str_logical_bytes, tagged_str, uuid_hyphenated, uuid_parse,
     value_depth_exceeded, ExpansionMemo, Node, Path, PointValue, PropertyMap, Relationship,
-    TaggedStr, Value, VectorCoordKind, MAX_VALUE_DEPTH,
+    TaggedStr, Value, VectorCoordKind, VectorData, MAX_VALUE_DEPTH,
 };
 
 pub type NodeId = i64;

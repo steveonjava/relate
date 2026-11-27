@@ -134,10 +134,10 @@ fn variable_read_and_row_carry_share_payloads() {
     row.insert("string".into(), Value::String("x".repeat(1_000).into()));
     row.insert(
         "vector".into(),
-        Value::Vector {
-            coord: VectorCoordKind::Float64,
-            values: vec![Value::Float(1.0), Value::Float(2.0), Value::Float(3.0)].into(),
-        },
+        Value::vector(
+            VectorCoordKind::Float64,
+            vec![Value::Float(1.0), Value::Float(2.0), Value::Float(3.0)],
+        ),
     );
 
     let g = Graph::default();

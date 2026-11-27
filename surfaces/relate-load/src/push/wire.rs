@@ -131,7 +131,7 @@ pub(crate) fn encode_value(value: &Value) -> Result<Json, LoadError> {
         Value::Vector { coord, values } => {
             let coordinates: Vec<Json> = values
                 .iter()
-                .map(|v| decimal_string(v).map(Json::String))
+                .map(|v| decimal_string(&v).map(Json::String))
                 .collect::<Result<_, _>>()?;
             Ok(envelope(
                 WireTag::Vector,
@@ -320,10 +320,10 @@ mod tests {
     /// the declared coordinate kind.
     #[test]
     fn vector_encodes_as_the_coordinates_object() {
-        let value = Value::Vector {
-            coord: relate_core::VectorCoordKind::Float64,
-            values: vec![Value::Float(0.5), Value::Float(-1.25)].into(),
-        };
+        let value = Value::vector(
+            relate_core::VectorCoordKind::Float64,
+            vec![Value::Float(0.5), Value::Float(-1.25)],
+        );
         let encoded = encode_value(&value).unwrap();
         assert_eq!(
             encoded,

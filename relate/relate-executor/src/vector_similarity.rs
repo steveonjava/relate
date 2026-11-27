@@ -3,7 +3,7 @@
 //! table, the one parse) lives in [`crate::vector_config`]; this module
 //! owns the scoring kernels only.
 
-use relate_core::Value;
+use relate_core::{Value, VectorData};
 
 use crate::vector_config::StorableMetric;
 
@@ -47,7 +47,26 @@ fn dot_unrolled(a: &[f64], b: &[f64]) -> f64 {
 pub(crate) fn similarity_values(
     metric: StorableMetric,
     query: &PreparedQuery<'_>,
-    candidate: &[Value],
+    candidate: Coords<'_>,
+) -> Option<f64> {
+    match candidate {
+        Coords::Values(xs) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::F32(xs)) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::F64(xs)) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::I8(xs)) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::I16(xs)) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::I32(xs)) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::I64(xs)) => similarity_slice(metric, query, xs),
+        Coords::Packed(VectorData::Values(xs)) => similarity_slice(metric, query, xs),
+    }
+}
+
+/// [`similarity_values`] over one coordinate slice: the same lanes and skip
+/// contracts for every coordinate type ([`Coord`]).
+fn similarity_slice<T: Coord>(
+    metric: StorableMetric,
+    query: &PreparedQuery<'_>,
+    candidate: &[T],
 ) -> Option<f64> {
     if query.coords.is_empty() || query.coords.len() != candidate.len() {
         return None;
@@ -142,7 +161,11 @@ fn euclidean_squared_raw_row(query: &[f64], row: &[f32]) -> f64 {
 /// Private: the dispatch in [`similarity_values`] is the module's one
 /// entry point, so no caller can bypass the skip contracts it owns
 /// (stellar round 3, visibility hygiene).
-fn cosine_similarity_values(query: &[f64], query_norm: f64, candidate: &[Value]) -> Option<f64> {
+fn cosine_similarity_values<T: Coord>(
+    query: &[f64],
+    query_norm: f64,
+    candidate: &[T],
+) -> Option<f64> {
     let cos = round_f32(cosine_raw_values(query, query_norm, candidate)?);
     Some(round_f32((cos + 1.0) / 2.0))
 }
@@ -151,7 +174,7 @@ fn cosine_similarity_values(query: &[f64], query_norm: f64, candidate: &[Value])
 /// float32-rounded `1 / (1 + d^2)` chain the pre-ADR-0256 kernel applied.
 /// Private, like its cosine twin: [`similarity_values`] is the one entry
 /// point.
-fn euclidean_similarity_values(query: &[f64], candidate: &[Value]) -> Option<f64> {
+fn euclidean_similarity_values<T: Coord>(query: &[f64], candidate: &[T]) -> Option<f64> {
     Some(round_f32(
         1.0 / (1.0 + euclidean_squared_raw_values(query, candidate)?),
     ))
@@ -168,12 +191,73 @@ pub(crate) fn value_coord(value: &Value) -> Option<f64> {
     }
 }
 
-/// The `Value` coordinate list of a candidate property: a VECTOR or a list.
+/// A candidate's coordinates as the scan reads them: a list's `Value`s, or
+/// a vector's packed buffer (ADR-XXXY).
+#[derive(Clone, Copy)]
+pub(crate) enum Coords<'a> {
+    Values(&'a [Value]),
+    Packed(&'a VectorData),
+}
+
+/// The coordinate list of a candidate property: a VECTOR or a list.
 /// `None` skips the candidate, exactly as `vector_operand` does.
-pub(crate) fn value_coords(value: &Value) -> Option<&[Value]> {
+pub(crate) fn value_coords(value: &Value) -> Option<Coords<'_>> {
     match value {
-        Value::Vector { values, .. } | Value::List(values) => Some(values),
+        Value::Vector { values, .. } => Some(Coords::Packed(values)),
+        Value::List(values) => Some(Coords::Values(values)),
         _ => None,
+    }
+}
+
+/// One scan coordinate, widened to the `f64` the kernels accumulate:
+/// [`value_coord`]'s rule for every storage type — a packed coordinate
+/// widens to exactly the `f64` its `Value` would hold, and a non-finite
+/// one skips the candidate like a non-finite `Value::Float` does.
+pub(crate) trait Coord {
+    fn coord(&self) -> Option<f64>;
+}
+
+impl Coord for Value {
+    fn coord(&self) -> Option<f64> {
+        value_coord(self)
+    }
+}
+
+impl Coord for f32 {
+    fn coord(&self) -> Option<f64> {
+        let c = f64::from(*self);
+        c.is_finite().then_some(c)
+    }
+}
+
+impl Coord for f64 {
+    fn coord(&self) -> Option<f64> {
+        self.is_finite().then_some(*self)
+    }
+}
+
+impl Coord for i8 {
+    fn coord(&self) -> Option<f64> {
+        Some(f64::from(*self))
+    }
+}
+
+impl Coord for i16 {
+    fn coord(&self) -> Option<f64> {
+        Some(f64::from(*self))
+    }
+}
+
+impl Coord for i32 {
+    fn coord(&self) -> Option<f64> {
+        Some(f64::from(*self))
+    }
+}
+
+impl Coord for i64 {
+    fn coord(&self) -> Option<f64> {
+        // `value_coord`'s own widening of `Value::Int`.
+        Some(*self as f64)
     }
 }
 
@@ -213,14 +297,14 @@ impl PreparedQuery<'_> {
 /// `None` when any candidate coordinate is not a finite number, or every
 /// candidate coordinate is zero — the skip contracts of `vector_operand`
 /// and the zero-vector guard.
-fn cosine_raw_values(query: &[f64], query_norm: f64, candidate: &[Value]) -> Option<f64> {
+fn cosine_raw_values<T: Coord>(query: &[f64], query_norm: f64, candidate: &[T]) -> Option<f64> {
     let mut dot = [0.0f64; 8];
     let mut norm = [0.0f64; 8];
     let mut any_nonzero = false;
     let mut i = 0;
     while i + 8 <= candidate.len() {
         for lane in 0..8 {
-            let c = value_coord(&candidate[i + lane])?;
+            let c = candidate[i + lane].coord()?;
             dot[lane] += query[i + lane] * c;
             norm[lane] += c * c;
             any_nonzero |= c != 0.0;
@@ -230,7 +314,7 @@ fn cosine_raw_values(query: &[f64], query_norm: f64, candidate: &[Value]) -> Opt
     let mut dot_sum: f64 = dot.iter().sum();
     let mut norm_sum: f64 = norm.iter().sum();
     while i < candidate.len() {
-        let c = value_coord(&candidate[i])?;
+        let c = candidate[i].coord()?;
         dot_sum += query[i] * c;
         norm_sum += c * c;
         any_nonzero |= c != 0.0;
@@ -245,12 +329,12 @@ fn cosine_raw_values(query: &[f64], query_norm: f64, candidate: &[Value]) -> Opt
 /// Raw squared euclidean distance between an f64 query and a `Value`
 /// coordinate list. `None` when any candidate coordinate is not a finite
 /// number (the `vector_operand` skip contract).
-fn euclidean_squared_raw_values(query: &[f64], candidate: &[Value]) -> Option<f64> {
+fn euclidean_squared_raw_values<T: Coord>(query: &[f64], candidate: &[T]) -> Option<f64> {
     let mut dist = [0.0f64; 8];
     let mut i = 0;
     while i + 8 <= candidate.len() {
         for lane in 0..8 {
-            let c = value_coord(&candidate[i + lane])?;
+            let c = candidate[i + lane].coord()?;
             let d = query[i + lane] - c;
             dist[lane] += d * d;
         }
@@ -258,7 +342,7 @@ fn euclidean_squared_raw_values(query: &[f64], candidate: &[Value]) -> Option<f6
     }
     let mut dist_sum: f64 = dist.iter().sum();
     while i < candidate.len() {
-        let c = value_coord(&candidate[i])?;
+        let c = candidate[i].coord()?;
         let d = query[i] - c;
         dist_sum += d * d;
         i += 1;
@@ -320,8 +404,8 @@ mod tests {
                 // The scan path: candidate as a Value coordinate list, query
                 // norm hoisted per search, compared against the sequential
                 // single-accumulator reference with the same rounding chain.
-                let b_values = Value::List(value_list(&b));
-                let coords = value_coords(&b_values).expect("list coordinates");
+                let b_list = value_list(&b);
+                let coords: &[Value] = &b_list;
                 assert_eq!(
                     cosine_similarity_values(&a, query_norm(&a), coords),
                     Some(round_f32(
@@ -413,9 +497,9 @@ mod tests {
         );
         assert!(value_coords(&Value::Null).is_none(), "null property");
         assert!(value_coords(&Value::Int(3)).is_none(), "scalar property");
-        assert_eq!(
-            value_coords(&values(&[Value::Float(1.0)])).map(|c| c.len()),
-            Some(1)
-        );
+        assert!(matches!(
+            value_coords(&values(&[Value::Float(1.0)])),
+            Some(Coords::Values(xs)) if xs.len() == 1
+        ));
     }
 }

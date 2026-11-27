@@ -141,14 +141,21 @@ impl Value {
                     .get("v")
                     .and_then(|x| x.as_array())
                     .ok_or_else(|| malformed("\"vector\" with an array \"v\""))?;
+                // The common case — every coordinate a plain tagged number of
+                // the kind's variant — packs straight from the JSON (ADR-XXXY);
+                // anything else takes the `Value` path, which packs the same
+                // coordinates to the same buffer when they qualify.
+                if let Some(packed) = packed_tagged_coordinates(coord, xs) {
+                    return Ok(Value::Vector {
+                        coord,
+                        values: std::sync::Arc::new(packed),
+                    });
+                }
                 let values = xs
                     .iter()
                     .map(|x| Value::from_json_tagged_at(x, next))
                     .collect::<crate::Result<Vec<_>>>()?;
-                Value::Vector {
-                    coord,
-                    values: values.into(),
-                }
+                Value::vector(coord, values)
             }
             other => return Err(crate::Error::storage(format!("unknown type tag {other:?}"))),
         })
@@ -292,10 +299,7 @@ impl Value {
                                 .and_then(|x| x.as_array())
                                 .map(|xs| xs.iter().map(Value::from_json_plain).collect())
                                 .unwrap_or_default();
-                            return Value::Vector {
-                                coord,
-                                values: values.into(),
-                            };
+                            return Value::vector(coord, values);
                         }
                     }
                     _ => {}
@@ -458,10 +462,26 @@ impl serde::Serialize for TaggedRef<'_> {
                 // "coord" precedes "t". Match the historical bytes.
                 m.serialize_entry("coord", coord.canonical_name())?;
                 m.serialize_entry("t", "vector")?;
-                m.serialize_entry("v", &TaggedListRef(values))?;
+                m.serialize_entry("v", &TaggedVectorRef(values))?;
             }
         }
         m.end()
+    }
+}
+
+/// A vector's coordinates in the tagged form, element by element: each
+/// widens to the `Value` that was packed, so the bytes are the ones a
+/// `Vec<Value>` vector wrote (the WAL and the Parquet residual column read
+/// them unchanged).
+struct TaggedVectorRef<'a>(&'a super::VectorData);
+impl serde::Serialize for TaggedVectorRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = s.serialize_seq(Some(self.0.len()))?;
+        for v in self.0.iter() {
+            seq.serialize_element(&TaggedRef(&v))?;
+        }
+        seq.end()
     }
 }
 
@@ -566,4 +586,41 @@ fn rel_json(r: &Relationship, depth: u32) -> serde_json::Value {
         "type": r.rel_type,
         "properties": map_to_json_plain(r.properties.iter(), next),
     })
+}
+
+/// The numeric payload of a plain tagged coordinate (`{"t": tag, "v": n}`),
+/// or `None` for anything the `Value` decoder must judge (another tag, a
+/// special-value string such as `"NaN"`, extra structure).
+fn tagged_number<'a>(x: &'a serde_json::Value, tag: &str) -> Option<&'a serde_json::Number> {
+    let obj = x.as_object()?;
+    if obj.get("t")?.as_str()? != tag {
+        return None;
+    }
+    match obj.get("v")? {
+        serde_json::Value::Number(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// A tagged vector's coordinates packed straight from the JSON, when every
+/// coordinate is a plain tagged number of the kind's variant and packs
+/// exactly (`VectorData::pack_floats` / `pack_ints`, the rule
+/// `Value::vector` applies). `None` sends the caller down the `Value` path.
+fn packed_tagged_coordinates(
+    coord: VectorCoordKind,
+    xs: &[serde_json::Value],
+) -> Option<super::VectorData> {
+    if super::vector_data::is_float_kind(coord) {
+        super::VectorData::pack_floats(
+            coord,
+            xs.iter()
+                .map(|x| tagged_number(x, "float").and_then(|n| n.as_f64())),
+        )
+    } else {
+        super::VectorData::pack_ints(
+            coord,
+            xs.iter()
+                .map(|x| tagged_number(x, "int").and_then(|n| n.as_i64())),
+        )
+    }
 }

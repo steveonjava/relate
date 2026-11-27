@@ -209,10 +209,7 @@ fn every_structural_variant_round_trips_through_the_fallback() {
         }),
         Value::Point(PointValue::cartesian_2d(1.5, -2.5)),
         Value::Uuid(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef),
-        Value::Vector {
-            coord: VectorCoordKind::Float64,
-            values: Arc::new(vec![Value::Float(0.5)]),
-        },
+        Value::vector(VectorCoordKind::Float64, vec![Value::Float(0.5)]),
         Value::Bytes(Arc::from(vec![1u8, 2, 3])),
         Value::Null,
     ];
@@ -464,7 +461,7 @@ fn value() -> BoxedStrategy<Value> {
             prop_oneof![Just(VectorCoordKind::Int64), Just(VectorCoordKind::Float64)],
             vec(scalar(), 0..3)
         )
-            .prop_map(|(coord, values)| Value::Vector { coord, values: Arc::new(values) }),
+            .prop_map(|(coord, values)| Value::vector(coord, values)),
         1 => any::<Vec<u8>>().prop_map(|b| Value::Bytes(Arc::from(b))),
     ]
     .boxed()

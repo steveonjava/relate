@@ -77,10 +77,7 @@ fn to_display_string_matches_neo4j_2026_09() {
         // `vector()`'s argument, never a `NOT NULL` type expression
         // (TypeConversion4 [3], StringInterpolation [1.10]).
         (
-            Value::Vector {
-                coord: VectorCoordKind::Int8,
-                values: vec![Value::Int(1), Value::Int(2)].into(),
-            },
+            Value::vector(VectorCoordKind::Int8, vec![Value::Int(1), Value::Int(2)]),
             "vector([1, 2], 2, INTEGER8)",
         ),
     ];
@@ -91,10 +88,7 @@ fn to_display_string_matches_neo4j_2026_09() {
 
 #[test]
 fn vector_literal_is_a_value_constructor() {
-    let vector = |coord, values: Vec<Value>| Value::Vector {
-        coord,
-        values: values.into(),
-    };
+    let vector = |coord, values: Vec<Value>| Value::vector(coord, values);
     assert_eq!(
         vector(VectorCoordKind::Int8, vec![Value::Int(1), Value::Int(2)]).to_cypher_literal(),
         "vector([1, 2], 2, INTEGER8)"
@@ -144,10 +138,7 @@ fn float_literal_policy_is_shared_by_scalars_and_vector_coordinates() {
             value
         );
     }
-    let vector = Value::Vector {
-        coord: VectorCoordKind::Float64,
-        values: vec![Value::Float(1.0e16)].into(),
-    };
+    let vector = Value::vector(VectorCoordKind::Float64, vec![Value::Float(1.0e16)]);
     // The vector's literal embeds the very coordinate spelling the table
     // pins above.
     assert_eq!(
@@ -273,10 +264,10 @@ fn clone_shares_arc_payloads() {
     };
     assert!(Arc::ptr_eq(a, b));
 
-    let vector = Value::Vector {
-        coord: VectorCoordKind::Float32,
-        values: vec![Value::Float(1.0), Value::Float(2.0)].into(),
-    };
+    let vector = Value::vector(
+        VectorCoordKind::Float32,
+        vec![Value::Float(1.0), Value::Float(2.0)],
+    );
     let (Value::Vector { values: a, .. }, Value::Vector { values: b, .. }) =
         (&vector, &vector.clone())
     else {
@@ -332,36 +323,24 @@ fn vector_eq_is_elementwise_numeric() {
     // elements compare by mathematical value, so an Int element matches
     // the Float it denotes. A derived `av == bv` (the old code) was
     // variant-strict and disagreed with DISTINCT/GROUP BY.
-    let int_backed = Value::Vector {
-        coord: VectorCoordKind::Float64,
-        values: vec![Value::Int(1)].into(),
-    };
-    let float_backed = Value::Vector {
-        coord: VectorCoordKind::Float64,
-        values: vec![Value::Float(1.0)].into(),
-    };
+    let int_backed = Value::vector(VectorCoordKind::Float64, vec![Value::Int(1)]);
+    let float_backed = Value::vector(VectorCoordKind::Float64, vec![Value::Float(1.0)]);
     assert!(int_backed.eq_non_null(&float_backed));
     assert!(float_backed.eq_non_null(&int_backed));
     // ... including the exact large-magnitude rule elementwise.
-    let big_int_backed = Value::Vector {
-        coord: VectorCoordKind::Float64,
-        values: vec![Value::Int(9_007_199_254_740_993)].into(),
-    };
-    let near_float_backed = Value::Vector {
-        coord: VectorCoordKind::Float64,
-        values: vec![Value::Float(9_007_199_254_740_992.0)].into(),
-    };
+    let big_int_backed = Value::vector(
+        VectorCoordKind::Float64,
+        vec![Value::Int(9_007_199_254_740_993)],
+    );
+    let near_float_backed = Value::vector(
+        VectorCoordKind::Float64,
+        vec![Value::Float(9_007_199_254_740_992.0)],
+    );
     assert!(!big_int_backed.eq_non_null(&near_float_backed));
     // Different values and different coordinate kinds stay unequal.
-    let two = Value::Vector {
-        coord: VectorCoordKind::Float64,
-        values: vec![Value::Float(2.0)].into(),
-    };
+    let two = Value::vector(VectorCoordKind::Float64, vec![Value::Float(2.0)]);
     assert!(!int_backed.eq_non_null(&two));
-    let other_kind = Value::Vector {
-        coord: VectorCoordKind::Int32,
-        values: vec![Value::Int(1)].into(),
-    };
+    let other_kind = Value::vector(VectorCoordKind::Int32, vec![Value::Int(1)]);
     assert!(!int_backed.eq_non_null(&other_kind));
 }
 
@@ -412,10 +391,10 @@ fn logical_bytes_cases() -> Vec<(Value, u64)> {
         ),
         (Value::Uuid(7), 16),
         (
-            Value::Vector {
-                coord: VectorCoordKind::Float64,
-                values: vec![Value::Float(1.0), Value::Float(2.0)].into(),
-            },
+            Value::vector(
+                VectorCoordKind::Float64,
+                vec![Value::Float(1.0), Value::Float(2.0)],
+            ),
             16 + 16,
         ),
     ]
@@ -512,10 +491,7 @@ fn tagged_roundtrip() {
         Value::from_json_tagged(&point.to_json_tagged()).unwrap(),
         point
     );
-    let vector = Value::Vector {
-        coord: VectorCoordKind::Int32,
-        values: vec![Value::Int(1), Value::Int(2)].into(),
-    };
+    let vector = Value::vector(VectorCoordKind::Int32, vec![Value::Int(1), Value::Int(2)]);
     assert_eq!(
         Value::from_json_tagged(&vector.to_json_tagged()).unwrap(),
         vector

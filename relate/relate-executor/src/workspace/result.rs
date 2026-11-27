@@ -78,7 +78,7 @@ fn result_value_heap(value: &Value, seen: &mut IdSet<usize>) -> u64 {
                 0
             }
         }
-        Value::List(items) | Value::Vector { values: items, .. } => {
+        Value::List(items) => {
             if !mark_arc(items, seen) {
                 return 0;
             }
@@ -87,6 +87,20 @@ fn result_value_heap(value: &Value, seen: &mut IdSet<usize>) -> u64 {
                     .iter()
                     .map(|item| result_value_heap(item, seen))
                     .sum::<u64>()
+        }
+        // The `Value` slots a vector held before packing (ADR-XXXY keeps
+        // the figure), plus stored coordinates' heap.
+        Value::Vector { values, .. } => {
+            if !mark_arc(values, seen) {
+                return 0;
+            }
+            buffer_bytes(values.len(), size_of::<Value>() as u64)
+                + values.as_values().map_or(0, |stored| {
+                    stored
+                        .iter()
+                        .map(|item| result_value_heap(item, seen))
+                        .sum::<u64>()
+                })
         }
         Value::Map(entries) => {
             if !mark_arc(entries, seen) {

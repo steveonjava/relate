@@ -140,7 +140,7 @@ pub(crate) fn owned_heap(value: &Value) -> u64 {
             }
         }
         Value::List(items) => unique_list(items),
-        Value::Vector { values, .. } => unique_list(values),
+        Value::Vector { values, .. } => unique_vector(values),
         Value::Map(entries) => {
             if Arc::strong_count(entries) == 1 {
                 map_value_heap(entries)
@@ -186,6 +186,19 @@ fn unique_list(items: &Arc<Vec<Value>>) -> u64 {
         return 0;
     }
     buffer_bytes(items.len(), size_of::<Value>() as u64) + items.iter().map(owned_heap).sum::<u64>()
+}
+
+/// [`unique_list`]'s figure for a vector: the `Value` slots it held before
+/// packing (ADR-XXXY keeps the figure), plus stored coordinates' heap.
+#[inline]
+fn unique_vector(values: &Arc<relate_core::VectorData>) -> u64 {
+    if Arc::strong_count(values) != 1 {
+        return 0;
+    }
+    buffer_bytes(values.len(), size_of::<Value>() as u64)
+        + values
+            .as_values()
+            .map_or(0, |stored| stored.iter().map(owned_heap).sum::<u64>())
 }
 
 #[inline]

@@ -275,10 +275,7 @@ mod class_tests {
             ("Uuid", Value::Uuid(42), General),
             (
                 "Vector",
-                Value::Vector {
-                    coord: VectorCoordKind::Float64,
-                    values: vec![Value::Float(1.0)].into(),
-                },
+                Value::vector(VectorCoordKind::Float64, vec![Value::Float(1.0)]),
                 General,
             ),
         ];

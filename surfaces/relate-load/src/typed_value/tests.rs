@@ -118,10 +118,10 @@ fn mappable_property_cells_decode_to_engine_values() {
     );
     assert_eq!(
         properties["vector"],
-        Value::Vector {
-            coord: VectorCoordKind::Float64,
-            values: vec![Value::Float(1.0), Value::Float(2.0)].into(),
-        }
+        Value::vector(
+            VectorCoordKind::Float64,
+            vec![Value::Float(1.0), Value::Float(2.0)]
+        )
     );
     assert_eq!(
         properties["list_integer"],

@@ -416,11 +416,31 @@ pub(crate) fn value_to_cypher_walk(
                 None
             }
             Input::Value(Value::Vector { coord, values }) => {
-                admit_or(&mut stack, policy, enclosing, || Frame::Vector {
-                    coord: *coord,
-                    values: values.iter(),
-                    child_depth: enclosing + 1,
-                    out: Vec::with_capacity(values.len()),
+                admit_or(&mut stack, policy, enclosing, || match values.as_values() {
+                    // Coordinates kept as stored values walk like list items.
+                    Some(stored) => Frame::Vector {
+                        coord: *coord,
+                        values: stored.iter(),
+                        child_depth: enclosing + 1,
+                        out: Vec::with_capacity(stored.len()),
+                    },
+                    // Packed coordinates are numbers — leaves, which convert
+                    // without a frame — so the frame opens already complete.
+                    None => Frame::Vector {
+                        coord: *coord,
+                        values: [].iter(),
+                        child_depth: enclosing + 1,
+                        out: values
+                            .iter()
+                            .map(|coordinate| match coordinate {
+                                Value::Int(i) => CypherValue::Int(i),
+                                Value::Float(f) => CypherValue::Float(f),
+                                other => unreachable!(
+                                    "a packed vector coordinate is a number, got {other:?}"
+                                ),
+                            })
+                            .collect(),
+                    },
                 })?;
                 None
             }

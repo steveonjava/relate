@@ -196,14 +196,9 @@ pub fn cypher_to_value(v: &CypherValue) -> Value {
             nanos: d.seconds as i128 * 1_000_000_000 + d.nanoseconds as i128,
         }),
         CypherValue::Point(p) => Value::Point(p.clone()),
-        CypherValue::Vector { coord, values, .. } => Value::Vector {
-            coord: *coord,
-            values: values
-                .iter()
-                .map(cypher_to_value)
-                .collect::<Vec<_>>()
-                .into(),
-        },
+        CypherValue::Vector { coord, values, .. } => {
+            Value::vector(*coord, values.iter().map(cypher_to_value).collect())
+        }
         // Documented deviation (mirrors the Uuid arm in `value_to_cypher`):
         // the core `Value` has no Geometry variant, so a Geometry crossing
         // the model -> core bridge degrades to Null. Persisted properties

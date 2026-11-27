@@ -27,10 +27,10 @@ pub(super) fn graph_with_typed_and_user_maps() -> Graph {
                 ),
                 (
                     "vector".into(),
-                    Value::Vector {
-                        coord: VectorCoordKind::Float32,
-                        values: vec![Value::Float(1.5), Value::Float(-0.0)].into(),
-                    },
+                    Value::vector(
+                        VectorCoordKind::Float32,
+                        vec![Value::Float(1.5), Value::Float(-0.0)],
+                    ),
                 ),
             ])),
         })
@@ -140,10 +140,10 @@ pub(super) fn graph_with_lossless_temporals() -> Graph {
                 ),
                 (
                     "vector".into(),
-                    Value::Vector {
-                        coord: VectorCoordKind::Float32,
-                        values: vec![Value::Float(1.5), Value::Float(-0.0)].into(),
-                    },
+                    Value::vector(
+                        VectorCoordKind::Float32,
+                        vec![Value::Float(1.5), Value::Float(-0.0)],
+                    ),
                 ),
             ])),
         })

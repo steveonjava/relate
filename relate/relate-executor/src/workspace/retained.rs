@@ -79,7 +79,7 @@ pub(crate) fn reset_note_ops() {
 /// of its table before expanding (no borrow rides the mutation).
 #[derive(Clone, Copy)]
 enum Expandable<'a> {
-    Items(&'a Arc<Vec<Value>>),
+    Items(&'a [Value]),
     Entries(&'a Arc<BTreeMap<String, Value>>),
     Node(&'a Node),
     Rel(&'a Relationship),
@@ -156,11 +156,24 @@ impl<'a> RowWalk<'a> {
             Value::Bytes(payload) => {
                 self.note(payload, relate_core::bytes_logical_bytes(payload));
             }
-            Value::List(items) | Value::Vector { values: items, .. } => {
+            Value::List(items) => {
                 let (id, first) =
                     self.note(items, buffer_bytes(items.len(), size_of::<Value>() as u64));
                 if first {
                     self.expandable.insert(id, Expandable::Items(items));
+                }
+            }
+            // Charged as the `Value` slots it held before packing
+            // (ADR-XXXY); packed coordinates are numbers with no children.
+            Value::Vector { values, .. } => {
+                let (id, first) = self.note(
+                    values,
+                    buffer_bytes(values.len(), size_of::<Value>() as u64),
+                );
+                if first {
+                    if let Some(stored) = values.as_values() {
+                        self.expandable.insert(id, Expandable::Items(stored));
+                    }
                 }
             }
             Value::Map(entries) => {

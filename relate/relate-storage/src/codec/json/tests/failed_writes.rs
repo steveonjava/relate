@@ -140,10 +140,10 @@ fn assert_invalid_write_does_not_publish(store: &StoreTarget, reopened: &StoreTa
                     BTreeMap::from([(
                         "nested".into(),
                         Value::List(
-                            vec![Value::Vector {
-                                coord: VectorCoordKind::Float32,
-                                values: vec![Value::Float(1.5), Value::Float(0.1)].into(),
-                            }]
+                            vec![Value::vector(
+                                VectorCoordKind::Float32,
+                                vec![Value::Float(1.5), Value::Float(0.1)],
+                            )]
                             .into(),
                         ),
                     )])
