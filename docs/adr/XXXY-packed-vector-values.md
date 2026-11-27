@@ -74,3 +74,10 @@ ADR-0127, and a policy for the non-exact legacy coordinates of Decision 2.
   converting every coordinate.
 - Code that read `&[Value]` from a vector now reads coordinates through
   `VectorData` accessors.
+
+## Later references
+
+- Decision 4 (encodings unchanged) is superseded for packed vectors by
+  [ADR-XXXZ](./XXXZ-compact-vector-encoding.md): the WAL and the Parquet
+  residual column write packed coordinates as one base64 payload, behind a
+  new WAL magic and manifest version.

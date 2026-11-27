@@ -194,9 +194,12 @@ fn rewrite_kind(
     let parts = prev.map(|m| kind.parts(m).to_vec()).unwrap_or_default();
     let all_ids = kind.all_ids(ctx.graph, ctx.ts);
     let mut dirty = kind.dirty_ids(marks);
-    // ADR-0553: the one derivation, from the manifest this rewrite serves —
-    // a previous manifest below the wide versions upgrades every part.
-    let upgrading = prev.is_some_and(|m| !crate::version::manifest::writes_wide(m.format_version));
+    // ADR-0553 / ADR-XXXZ: the one derivation, from the manifest this
+    // rewrite serves — a previous manifest not in the current part
+    // encoding (pre-wide, or wide with element-list vectors) upgrades
+    // every part.
+    let upgrading =
+        prev.is_some_and(|m| !crate::version::manifest::writes_current_parts(m.format_version));
     if upgrading {
         dirty.extend(all_ids.iter().copied());
         dirty.sort_unstable();

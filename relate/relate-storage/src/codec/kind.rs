@@ -185,7 +185,7 @@ impl SnapshotCodecKind {
     /// Whether this codec's manifest writes the wide-column part pair
     /// (ADR-0553) — the codec half of the version a manifest checkpoint
     /// publishes, beside the registry's decoded-version predicate
-    /// (`version::manifest::writes_wide`). The experimental codecs keep
+    /// (`version::manifest::writes_current_parts`). The experimental codecs keep
     /// the legacy part encoding (ADR-0537). Manifest-bearing builds only:
     /// without one, no manifest is written and the fact has no reader.
     #[cfg(manifest_codec)]

@@ -1,0 +1,102 @@
+{
+  "format_version": 5,
+  "next_node_id": 5,
+  "next_rel_id": 0,
+  "checkpoint_lsn": 2,
+  "commit_ts": 2,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-39d8fd4c1c0a5dbfb38c09a2060217e6.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 5,
+      "bytes": 1669
+    }
+  ],
+  "rel_parts": [],
+  "bytes_per_node": 333.8,
+  "bytes_per_rel": 0.0,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "doc_embedding",
+      "label": "Doc",
+      "property": "e#VECTOR#doc_embedding"
+    }
+  ],
+  "constraints": [],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "doc_embedding": {
+        "kind": "Vector",
+        "relationship": false,
+        "labels": [
+          "Doc"
+        ],
+        "properties": [
+          "e"
+        ],
+        "with_properties": [
+          "grp"
+        ]
+      }
+    },
+    "index_options": {
+      "doc_embedding": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "vector.default_search_expansion_factor": {
+              "t": "float",
+              "v": 3.0
+            },
+            "vector.dimensions": {
+              "t": "int",
+              "v": 4
+            },
+            "vector.hnsw.ef_construction": {
+              "t": "int",
+              "v": 100
+            },
+            "vector.hnsw.m": {
+              "t": "int",
+              "v": 16
+            },
+            "vector.quantization.type": {
+              "t": "string",
+              "v": "BINARY"
+            },
+            "vector.similarity_function": {
+              "t": "string",
+              "v": "COSINE"
+            }
+          }
+        }
+      }
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}

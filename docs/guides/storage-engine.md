@@ -119,9 +119,9 @@ binary writes (`CURRENT_VERSION`) and the oldest version it can read
 
 | Subsystem | Version marker | Writes | Readable |
 | --- | --- | --- | --- |
-| Parquet snapshot | manifest `format_version` | 3 (4 while the store holds an ontology) | 1–4 |
+| Parquet snapshot | manifest `format_version` | 7 (8 while the store holds an ontology) | 1–8 |
 | JSON snapshot | `graph.json` `value_encoding` | 2 (3 while the store holds an ontology) | absent (1), 2 or 3 |
-| WAL | segment magic | `MDBWAL01` (`MDBWAL02` while the store holds an ontology) | `MDBWAL01`, `MDBWAL02` |
+| WAL | segment magic | `MDBWAL03` (`MDBWAL04` while the store holds an ontology) | `MDBWAL01`–`MDBWAL04` |
 | `.rl` bundle container | superblock magic + `VERSION` | `MDBCLB01` / 1 | `MDBCLB01` / 1 |
 
 The ontology-dependent markers follow the content

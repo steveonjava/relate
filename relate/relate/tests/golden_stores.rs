@@ -260,9 +260,9 @@ fn run_golden(store: &GoldenStore) {
     // LABS-132: re-checkpointing a golden store is byte-stable.
     assert_recheckpoint_byte_stable(&working, store);
 
-    // The first checkpoint upgraded the legacy golden to the wide
-    // encoding (ADR-0553) — one re-encode, then steady; the WAL stays
-    // MDBWAL01.
+    // The first checkpoint upgraded the legacy golden to the current part
+    // encoding (wide, ADR-0553; compact vectors, ADR-XXXZ) — one re-encode,
+    // then steady; segments written after the open are MDBWAL03.
     let vfs = store_vfs(&working);
     let manifest = read_to_vec(&*vfs, "manifest.json").unwrap();
     let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
@@ -279,7 +279,7 @@ fn run_golden(store: &GoldenStore) {
     // load).
     let theater = match store.codec {
         SnapshotCodecKind::Parquet => {
-            assert_eq!(manifest["format_version"], 5);
+            assert_eq!(manifest["format_version"], 7);
             manifest["theater"].clone()
         }
         SnapshotCodecKind::Json => {
@@ -684,9 +684,12 @@ fn scan_wal(vfs: &dyn Vfs, checkpoint_lsn: u64) -> WalScan {
         tail_ops: BTreeSet::new(),
     };
     for (name, bytes) in &segments {
+        // The golden's own segments are WAL version 1 (`MDBWAL01`); every
+        // segment this binary appends to is WAL version 2 (`MDBWAL03`,
+        // ADR-XXXZ) — the first append rotates past the legacy segment.
         assert!(
-            bytes.len() >= 8 && &bytes[..8] == MAGIC,
-            "WAL segment {name} does not start with MDBWAL01"
+            bytes.len() >= 8 && (&bytes[..8] == b"MDBWAL01" || &bytes[..8] == MAGIC),
+            "WAL segment {name} starts with neither MDBWAL01 nor MDBWAL03"
         );
         let mut offset = 8;
         while offset < bytes.len() {

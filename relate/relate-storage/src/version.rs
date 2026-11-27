@@ -55,14 +55,23 @@ pub(crate) mod manifest {
     /// object (ADR-0553): one typed column per promoted property key plus
     /// a residual tagged-JSON tail (ADR-0534).
     pub(crate) const WIDE_VERSION: u32 = 5;
-    /// What the Parquet codec writes when the manifest selects an ontology
+    /// What the Parquet codec wrote when the manifest selected an ontology
     /// object (ADR-0120 §5): a v6 manifest is a v5 manifest plus
     /// `ontology_path`.
     pub(crate) const WIDE_ONTOLOGY_VERSION: u32 = 6;
+    /// What the Parquet codec writes for a store without an ontology
+    /// object: v5's wide parts with the residual tail's vectors in the
+    /// compact tagged form (ADR-XXXZ), which an older binary cannot decode.
+    pub(crate) const COMPACT_VERSION: u32 = 7;
+    /// v7 plus `ontology_path` (ADR-0120 §5), as v6 is to v5.
+    pub(crate) const COMPACT_ONTOLOGY_VERSION: u32 = 8;
     /// Every readable version; v1/v2 use the monolithic
     /// `nodes.parquet`/`relationships.parquet` fallback reader (ADR-0005,
     /// pre-ADR-0022 shards), v3/v4 carry the legacy tagged-JSON property
-    /// column, v5/v6 wide-column parts (ADR-0534).
+    /// column, v5/v6 wide-column parts (ADR-0534), v7/v8 wide-column parts
+    /// with compact vectors (ADR-XXXZ). One property decoder reads every
+    /// tagged form, so the versions differ in what they promise, not in
+    /// the reader.
     pub(crate) const READABLE: &[u32] = &[
         MIN_READABLE_VERSION,
         2,
@@ -70,6 +79,8 @@ pub(crate) mod manifest {
         ONTOLOGY_VERSION,
         WIDE_VERSION,
         WIDE_ONTOLOGY_VERSION,
+        COMPACT_VERSION,
+        COMPACT_ONTOLOGY_VERSION,
     ];
 
     /// The version a manifest is written with (ADR-0120 §8: the format
@@ -79,21 +90,21 @@ pub(crate) mod manifest {
     /// when the manifest selects an ontology object.
     pub(crate) fn version_for_write(has_ontology: bool, wide: bool) -> u32 {
         match (has_ontology, wide) {
-            (true, true) => WIDE_ONTOLOGY_VERSION,
-            (false, true) => WIDE_VERSION,
+            (true, true) => COMPACT_ONTOLOGY_VERSION,
+            (false, true) => COMPACT_VERSION,
             (true, false) => ONTOLOGY_VERSION,
             (false, false) => CURRENT_VERSION,
         }
     }
 
-    /// Whether a manifest version records a wide-column store (ADR-0534)
-    /// — the one predicate over the wide pair, so the version-to-encoding
-    /// mapping lives only in this registry. Parquet-gated: the wide pair
-    /// is the Parquet codec's, so an experimental-manifest build without
-    /// Parquet never reads it.
+    /// Whether a manifest's parts are in the part encoding this binary
+    /// writes — wide, with compact vectors (ADR-XXXZ). A checkpoint over
+    /// any other manifest re-encodes every part, so no older-encoding part
+    /// survives under a current manifest (the ADR-0553 legacy→wide upgrade
+    /// and the ADR-XXXZ wide→compact one are the same rewrite).
     #[cfg(parquet_codec)]
-    pub(crate) fn writes_wide(version: u32) -> bool {
-        version == WIDE_VERSION || version == WIDE_ONTOLOGY_VERSION
+    pub(crate) fn writes_current_parts(version: u32) -> bool {
+        version == COMPACT_VERSION || version == COMPACT_ONTOLOGY_VERSION
     }
 
     /// The version a manifest migration publishes: the same codec and
@@ -225,40 +236,64 @@ pub(crate) mod value_encoding {
 }
 
 /// WAL: segment identity magic. `MDBWAL01` is de-facto WAL version 1;
-/// ADR-0120's `MDBWAL02` is the second readable magic (ADR-0127
-/// Decision 5), written on segments created while the store holds an
-/// ontology so older binaries fail closed before they could trim an
-/// `OntologySet`/`OntologyDrop` record.
+/// ADR-0120's `MDBWAL02` is its ontology-holding twin (ADR-0127
+/// Decision 5). ADR-XXXZ's compact vector encoding is the second WAL
+/// version: `MDBWAL03` and its ontology twin `MDBWAL04`, so an older binary
+/// fails closed at the magic before it meets a record it cannot decode.
 pub(crate) mod wal {
     use super::Classification;
 
-    /// Oldest segment magic this binary can replay.
+    /// Oldest segment magic this binary can replay: WAL version 1 without
+    /// an ontology (tagged vectors as element lists).
     pub(crate) const MIN_READABLE_MAGIC: &[u8; 8] = b"MDBWAL01";
+    /// WAL version 1 with an ontology (ADR-0120 §4). Read, never written.
+    pub(crate) const LEGACY_ONTOLOGY_MAGIC: &[u8; 8] = b"MDBWAL02";
     /// Magic written at the head of a segment created while the store
     /// holds an ontology, committed or still pending in the WAL
-    /// (ADR-0120 §4). The frame layout is unchanged; the magic alone
-    /// fails older binaries closed. `pub` (not `pub(crate)`) for the
-    /// same reason as `CURRENT_MAGIC`: the `wal` module re-exports it.
-    pub const ONTOLOGY_MAGIC: &[u8; 8] = b"MDBWAL02";
+    /// (ADR-0120 §4), at the current record encoding (ADR-XXXZ). `pub`
+    /// (not `pub(crate)`) for the same reason as `CURRENT_MAGIC`: the `wal`
+    /// module re-exports it.
+    pub const ONTOLOGY_MAGIC: &[u8; 8] = b"MDBWAL04";
     /// Magic this binary writes at the head of every new segment whose
-    /// store holds no ontology. `pub` (not `pub(crate)`) because the
-    /// doc-hidden public `wal::MAGIC` re-export is backed by this
-    /// constant.
-    pub const CURRENT_MAGIC: &[u8; 8] = MIN_READABLE_MAGIC;
+    /// store holds no ontology: the current record encoding (ADR-XXXZ).
+    /// `pub` (not `pub(crate)`) because the doc-hidden public `wal::MAGIC`
+    /// re-export is backed by this constant.
+    pub const CURRENT_MAGIC: &[u8; 8] = b"MDBWAL03";
     /// Every readable segment magic.
-    pub(crate) const READABLE_MAGICS: &[&[u8; 8]] = &[MIN_READABLE_MAGIC, ONTOLOGY_MAGIC];
+    pub(crate) const READABLE_MAGICS: &[&[u8; 8]] = &[
+        MIN_READABLE_MAGIC,
+        LEGACY_ONTOLOGY_MAGIC,
+        CURRENT_MAGIC,
+        ONTOLOGY_MAGIC,
+    ];
 
-    /// Classify a decoded segment magic (ADR-0127 Decision 2). Both
-    /// readable magics are written by this binary — the choice is
-    /// per-segment ontology state, not format age — so the non-default
-    /// `MDBWAL02` classifies `Legacy` only in the registry's
-    /// "not the default write marker" sense; no WAL migration exists.
+    /// Classify a decoded segment magic (ADR-0127 Decision 2). The
+    /// default write marker is `Current`; every other readable magic —
+    /// this binary's own ontology twin included, which is a per-segment
+    /// content choice rather than format age — classifies `Legacy` in the
+    /// registry's "not the default write marker" sense. No WAL migration
+    /// rewrites a segment: an older-encoding segment is read as it is and
+    /// the next append rotates past it ([`writes_current_encoding`]).
     pub(crate) fn classify(magic: &[u8; 8]) -> Classification<[u8; 8]> {
         match magic {
             m if m == CURRENT_MAGIC => Classification::Current,
             m if READABLE_MAGICS.contains(&m) => Classification::Legacy(*m),
             m => Classification::Unreadable(*m),
         }
+    }
+
+    /// Whether a segment may hold ontology ops (ADR-0120 §4): either
+    /// version's ontology twin.
+    pub(crate) fn holds_ontology(magic: &[u8; 8]) -> bool {
+        magic == ONTOLOGY_MAGIC || magic == LEGACY_ONTOLOGY_MAGIC
+    }
+
+    /// Whether a segment's records are in this binary's encoding
+    /// (ADR-XXXZ): the one predicate the append path checks before it
+    /// writes, so a current-encoding record never lands in a segment an
+    /// older binary would accept.
+    pub(crate) fn writes_current_encoding(magic: &[u8; 8]) -> bool {
+        magic == CURRENT_MAGIC || magic == ONTOLOGY_MAGIC
     }
 
     /// Whether a segment magic is readable. The single predicate behind

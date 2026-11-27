@@ -75,7 +75,7 @@ fn open_migrates_v1_and_v2_manifest_stores_then_takes_zero_hops() {
                 Some((
                     Subsystem::Manifest,
                     u64::from(version),
-                    u64::from(crate::version::manifest::WIDE_VERSION)
+                    u64::from(crate::version::manifest::COMPACT_VERSION)
                 )),
                 "v{version} migration report at {uri:?}"
             );
@@ -88,7 +88,7 @@ fn open_migrates_v1_and_v2_manifest_stores_then_takes_zero_hops() {
             // migration checkpoint writes the wide pair (ADR-0553).
             assert_eq!(
                 on_disk_manifest(&target).format_version,
-                crate::version::manifest::WIDE_VERSION
+                crate::version::manifest::COMPACT_VERSION
             );
             // The WAL rotated to a single fresh segment with the current magic.
             {
@@ -116,7 +116,7 @@ fn open_migrates_v1_and_v2_manifest_stores_then_takes_zero_hops() {
             assert_eq!(graph.live_node_count(), 2);
             assert_eq!(
                 on_disk_manifest(&target).format_version,
-                crate::version::manifest::WIDE_VERSION
+                crate::version::manifest::COMPACT_VERSION
             );
         }
     }
@@ -323,14 +323,14 @@ fn crash_between_payload_write_and_manifest_publish_remigrates_identically() {
             Some((
                 Subsystem::Manifest,
                 2,
-                u64::from(crate::version::manifest::WIDE_VERSION)
+                u64::from(crate::version::manifest::COMPACT_VERSION)
             ))
         );
         assert_eq!(graph.live_node_count(), 2, "checkpoint row plus WAL tail");
         assert!(graph.node(0).is_some() && graph.node(1).is_some());
         assert_eq!(
             on_disk_manifest(&target).format_version,
-            crate::version::manifest::WIDE_VERSION
+            crate::version::manifest::COMPACT_VERSION
         );
         {
             let (wv, prefix) = target.wal_vfs();

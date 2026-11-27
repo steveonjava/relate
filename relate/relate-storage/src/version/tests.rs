@@ -27,19 +27,25 @@ fn manifest_classification() {
         manifest::classify(manifest::ONTOLOGY_VERSION, false),
         Classification::Legacy(manifest::ONTOLOGY_VERSION)
     );
-    // Both write pairs are current (ADR-0534): legacy and wide, with and
-    // without ontology.
+    // Both write pairs are current (ADR-0534): the experimental codecs'
+    // legacy pair and the Parquet codec's wide pair with compact vectors
+    // (ADR-XXXZ), with and without ontology.
     assert_eq!(manifest::classify(3, false), Classification::Current);
     assert_eq!(manifest::classify(4, true), Classification::Current);
-    assert_eq!(manifest::classify(5, false), Classification::Current);
-    assert_eq!(manifest::classify(6, true), Classification::Current);
-    // Content-mismatched pairs are readable legacy: a wide manifest
-    // selecting no ontology, an ontology-less wide one, and the crossed
-    // pairs.
+    assert_eq!(manifest::classify(7, false), Classification::Current);
+    assert_eq!(manifest::classify(8, true), Classification::Current);
+    // The element-list wide pair (v5/v6) is readable legacy now: migrate-
+    // on-open's checkpoint re-encodes it (ADR-XXXZ).
+    assert_eq!(manifest::classify(5, false), Classification::Legacy(5));
+    assert_eq!(manifest::classify(6, true), Classification::Legacy(6));
+    // Content-mismatched pairs are readable legacy too.
     assert_eq!(manifest::classify(5, true), Classification::Legacy(5));
     assert_eq!(manifest::classify(6, false), Classification::Legacy(6));
-    assert_eq!(manifest::classify(7, false), Classification::Unreadable(7));
-    assert_eq!(manifest::classify(7, true), Classification::Unreadable(7));
+    assert_eq!(manifest::classify(7, true), Classification::Legacy(7));
+    assert_eq!(manifest::classify(8, false), Classification::Legacy(8));
+    // The first version past the registry fails closed.
+    assert_eq!(manifest::classify(9, false), Classification::Unreadable(9));
+    assert_eq!(manifest::classify(9, true), Classification::Unreadable(9));
     assert_eq!(
         manifest::classify(99, false),
         Classification::Unreadable(99)
@@ -98,21 +104,39 @@ fn value_encoding_gate_returns_the_stores_actual_version_when_current() {
 
 #[test]
 fn wal_magic_classification() {
+    // WAL version 2 (ADR-XXXZ): `MDBWAL03` is the default write marker,
+    // `MDBWAL04` its ontology twin (ADR-0120 §4).
+    assert_eq!(wal::CURRENT_MAGIC, b"MDBWAL03");
+    assert_eq!(wal::ONTOLOGY_MAGIC, b"MDBWAL04");
     assert_eq!(wal::classify(wal::CURRENT_MAGIC), Classification::Current);
+    // Every other readable magic classifies `Legacy`: the ontology twin
+    // and both WAL version 1 magics, which stay readable but are never
+    // written.
+    for magic in [
+        wal::ONTOLOGY_MAGIC,
+        wal::MIN_READABLE_MAGIC,
+        wal::LEGACY_ONTOLOGY_MAGIC,
+    ] {
+        assert_eq!(wal::classify(magic), Classification::Legacy(*magic));
+        assert!(wal::is_readable(magic));
+    }
     assert!(wal::is_readable(wal::CURRENT_MAGIC));
-    // ADR-0120 §4: `MDBWAL02` (segments written while the store holds an
-    // ontology) is the second readable magic.
+    // Ontology ops belong in either version's twin; appends only in WAL
+    // version 2.
+    assert!(wal::holds_ontology(wal::ONTOLOGY_MAGIC));
+    assert!(wal::holds_ontology(wal::LEGACY_ONTOLOGY_MAGIC));
+    assert!(!wal::holds_ontology(wal::CURRENT_MAGIC));
+    assert!(!wal::holds_ontology(wal::MIN_READABLE_MAGIC));
+    assert!(wal::writes_current_encoding(wal::CURRENT_MAGIC));
+    assert!(wal::writes_current_encoding(wal::ONTOLOGY_MAGIC));
+    assert!(!wal::writes_current_encoding(wal::MIN_READABLE_MAGIC));
+    assert!(!wal::writes_current_encoding(wal::LEGACY_ONTOLOGY_MAGIC));
+    // `MDBWAL05` is the still-future magic that fails closed.
     assert_eq!(
-        wal::classify(wal::ONTOLOGY_MAGIC),
-        Classification::Legacy(*wal::ONTOLOGY_MAGIC)
+        wal::classify(b"MDBWAL05"),
+        Classification::Unreadable(*b"MDBWAL05")
     );
-    assert!(wal::is_readable(wal::ONTOLOGY_MAGIC));
-    // `MDBWAL03` is the still-future magic that fails closed.
-    assert_eq!(
-        wal::classify(b"MDBWAL03"),
-        Classification::Unreadable(*b"MDBWAL03")
-    );
-    assert!(!wal::is_readable(b"MDBWAL03"));
+    assert!(!wal::is_readable(b"MDBWAL05"));
 }
 
 #[test]
@@ -214,12 +238,12 @@ fn manifest_published_version_follows_the_codec_and_the_content() {
     #[cfg(parquet_codec)]
     assert_eq!(
         manifest::published_with(SnapshotCodecKind::Parquet, false),
-        manifest::WIDE_VERSION
+        manifest::COMPACT_VERSION
     );
     #[cfg(parquet_codec)]
     assert_eq!(
         manifest::published_with(SnapshotCodecKind::Parquet, true),
-        manifest::WIDE_ONTOLOGY_VERSION
+        manifest::COMPACT_ONTOLOGY_VERSION
     );
     #[cfg(rkyv_codec)]
     assert_eq!(

@@ -84,7 +84,7 @@ fn a_legacy_store_upgrades_wide_at_its_next_checkpoint_and_sticks() {
         let manifest = on_disk_manifest(&target);
         assert_eq!(
             manifest.format_version,
-            crate::version::manifest::WIDE_VERSION
+            crate::version::manifest::COMPACT_VERSION
         );
         let [part] = &manifest.node_parts[..] else {
             panic!("one wide part: {manifest:?}");
@@ -130,7 +130,7 @@ fn a_legacy_store_upgrades_wide_at_its_next_checkpoint_and_sticks() {
         let manifest = on_disk_manifest(&target);
         assert_eq!(
             manifest.format_version,
-            crate::version::manifest::WIDE_VERSION
+            crate::version::manifest::COMPACT_VERSION
         );
         assert_eq!(manifest.node_parts[0].path, before, "kept as is");
         assert_eq!(opened.live_node_count(), 6);

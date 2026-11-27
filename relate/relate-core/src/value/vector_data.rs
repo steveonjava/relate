@@ -163,6 +163,48 @@ impl VectorData {
         }
     }
 
+    /// The packed buffer as little-endian bytes — the compact tagged
+    /// encoding's payload (ADR-XXXZ). `None` for coordinates kept as
+    /// `Value`s, which encode element by element.
+    pub fn to_le_bytes(&self) -> Option<Vec<u8>> {
+        fn le<T, const N: usize>(xs: &[T], bytes: impl Fn(&T) -> [u8; N]) -> Vec<u8> {
+            xs.iter().flat_map(bytes).collect()
+        }
+        Some(match self {
+            VectorData::F32(xs) => le(xs, |x| x.to_le_bytes()),
+            VectorData::F64(xs) => le(xs, |x| x.to_le_bytes()),
+            VectorData::I8(xs) => le(xs, |x| x.to_le_bytes()),
+            VectorData::I16(xs) => le(xs, |x| x.to_le_bytes()),
+            VectorData::I32(xs) => le(xs, |x| x.to_le_bytes()),
+            VectorData::I64(xs) => le(xs, |x| x.to_le_bytes()),
+            VectorData::Values(_) => return None,
+        })
+    }
+
+    /// The buffer [`VectorData::to_le_bytes`] wrote for `coord`, read back
+    /// into the same packed variant [`VectorData::pack`] chooses for the
+    /// kind. `None` when the byte count is not a whole number of
+    /// coordinates.
+    pub fn from_le_bytes(coord: VectorCoordKind, bytes: &[u8]) -> Option<Self> {
+        fn read<T, const N: usize>(bytes: &[u8], from: impl Fn([u8; N]) -> T) -> Option<Box<[T]>> {
+            let (chunks, rest) = bytes.as_chunks::<N>();
+            if !rest.is_empty() {
+                return None;
+            }
+            Some(chunks.iter().map(|chunk| from(*chunk)).collect())
+        }
+        match coord {
+            VectorCoordKind::Float32 | VectorCoordKind::Float16 | VectorCoordKind::BFloat16 => {
+                read(bytes, f32::from_le_bytes).map(VectorData::F32)
+            }
+            VectorCoordKind::Float64 => read(bytes, f64::from_le_bytes).map(VectorData::F64),
+            VectorCoordKind::Int8 => read(bytes, i8::from_le_bytes).map(VectorData::I8),
+            VectorCoordKind::Int16 => read(bytes, i16::from_le_bytes).map(VectorData::I16),
+            VectorCoordKind::Int32 => read(bytes, i32::from_le_bytes).map(VectorData::I32),
+            VectorCoordKind::Int64 => read(bytes, i64::from_le_bytes).map(VectorData::I64),
+        }
+    }
+
     /// The coordinates as stored `Value`s, when they did not pack.
     pub fn as_values(&self) -> Option<&[Value]> {
         match self {
@@ -282,11 +324,13 @@ mod tests {
         assert_eq!(format!("{packed:?}"), format!("{:?}", floats(&[0.0, 1.0])));
     }
 
-    /// ADR-XXXY Decision 4: the tagged encoding (WAL, Parquet residual) of a
-    /// packed vector is byte-identical to the same coordinates kept as
-    /// `Value`s — the form every vector had before packing.
+    /// ADR-XXXZ: a packed vector writes the compact tagged form (`"b"`, the
+    /// little-endian buffer in base64); the same coordinates kept as
+    /// `Value`s still write the element list (`"v"`). Both — and the
+    /// element-list bytes every older store holds — decode to the same
+    /// value, packed. Rendering and depth do not depend on the storage.
     #[test]
-    fn packed_vectors_encode_to_the_bytes_of_their_value_form() {
+    fn packed_vectors_encode_compactly_and_every_form_decodes_packed() {
         use std::sync::Arc;
         let cases: Vec<(VectorCoordKind, Vec<Value>)> = vec![
             (
@@ -316,11 +360,28 @@ mod tests {
                 coord,
                 values: Arc::new(VectorData::Values(values.into_boxed_slice())),
             };
-            assert_eq!(
-                serde_json::to_string(&packed).unwrap(),
-                serde_json::to_string(&unpacked).unwrap(),
-                "{coord:?}"
+            let compact = serde_json::to_value(&packed).unwrap();
+            let element_list = serde_json::to_value(&unpacked).unwrap();
+            assert!(
+                compact.get("b").is_some() && compact.get("v").is_none(),
+                "{coord:?}: {compact}"
             );
+            assert!(element_list.get("v").is_some(), "{coord:?}: {element_list}");
+            assert!(
+                compact.to_string().len() < element_list.to_string().len() || data.len() < 2,
+                "{coord:?}: the compact form is smaller"
+            );
+            for encoded in [&compact, &element_list] {
+                let decoded = Value::from_json_tagged(encoded).unwrap();
+                let Value::Vector { values: data, .. } = &decoded else {
+                    unreachable!("a vector decodes as a vector");
+                };
+                assert!(
+                    !data.is_unpacked(),
+                    "{coord:?} decodes packed from {encoded}"
+                );
+                assert_eq!(decoded, packed, "{coord:?} from {encoded}");
+            }
             assert_eq!(packed, unpacked);
             assert_eq!(packed.to_cypher_literal(), unpacked.to_cypher_literal());
             assert_eq!(packed.to_display_string(), unpacked.to_display_string());
@@ -338,5 +399,23 @@ mod tests {
             assert!(!data.is_unpacked(), "{coord:?} decodes packed");
             assert_eq!(decoded, packed);
         }
+    }
+
+    /// ADR-XXXZ: a compact payload that is not whole coordinates, or not
+    /// base64, is a malformed record — a loud decode error, never a
+    /// truncated vector.
+    #[test]
+    fn malformed_compact_payloads_fail_to_decode() {
+        for payload in ["AAAA", "AAAAAAA=", "not base64!"] {
+            let encoded = serde_json::json!({"coord": "FLOAT32", "t": "vector", "b": payload});
+            let err = Value::from_json_tagged(&encoded).unwrap_err();
+            assert!(err.to_string().contains("base64"), "{payload}: {err}");
+        }
+        // Eight bytes are two FLOAT32 coordinates or one FLOAT64.
+        let two = serde_json::json!({"coord": "FLOAT32", "t": "vector", "b": "AAAAPwAAgD8="});
+        assert_eq!(
+            Value::from_json_tagged(&two).unwrap(),
+            Value::vector(VectorCoordKind::Float32, floats(&[0.5, 1.0]))
+        );
     }
 }

@@ -6,7 +6,7 @@ use relate_engine_api::RedoOp;
 
 use crate::vfs::{atomic_write_stream, virt_join, Vfs, VfsFile, VfsOpen};
 
-use super::{FileWal, WalCursor, WalRecord, MAGIC, ONTOLOGY_MAGIC};
+use super::{FileWal, WalCursor, WalRecord, MAGIC};
 
 /// The id of a brand-new WAL's first segment — the one name for the fact
 /// `write_empty_segment` writes, `Wal::open`'s no-segment branch pushes,
@@ -409,12 +409,14 @@ pub(super) fn scan_seg(
                  may have been written by a newer Relate ({e})"
             ))
         })?;
-        // ADR-0120 §4: an ontology op is only ever written to an `MDBWAL02`
-        // segment; decoded from any other (readable) segment it is
-        // corruption, never replayed.
-        if magic != *ONTOLOGY_MAGIC && rec.ops.iter().any(RedoOp::is_ontology_op) {
+        // ADR-0120 §4: an ontology op is only ever written to an ontology
+        // twin segment (`MDBWAL02`/`MDBWAL04`); decoded from any other
+        // (readable) segment it is corruption, never replayed.
+        if !crate::version::wal::holds_ontology(&magic)
+            && rec.ops.iter().any(RedoOp::is_ontology_op)
+        {
             return Err(Error::storage(format!(
-                "ontology op in non-MDBWAL02 WAL segment {path} at offset {frame_start}"
+                "ontology op in a non-ontology WAL segment {path} at offset {frame_start}"
             )));
         }
         if !super::commit_ts_advances(*window.last_ts, rec.commit_ts) {

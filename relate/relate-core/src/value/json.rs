@@ -3,6 +3,8 @@
 //! impls behind the canonical tagged encoder.
 
 use super::*;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 
 impl Value {
     /// The tagged `{"t":..., "v":...}` JSON form. Built from the canonical
@@ -137,6 +139,20 @@ impl Value {
                     .and_then(|x| x.as_str())
                     .and_then(VectorCoordKind::from_canonical_name)
                     .ok_or_else(|| crate::Error::storage("invalid vector coordinate type"))?;
+                // ADR-XXXZ: the compact form carries the packed buffer.
+                if let Some(payload) = obj.get("b") {
+                    let packed = payload
+                        .as_str()
+                        .and_then(|text| BASE64.decode(text).ok())
+                        .and_then(|bytes| super::VectorData::from_le_bytes(coord, &bytes))
+                        .ok_or_else(|| {
+                            malformed("\"vector\" with a base64 \"b\" of whole coordinates")
+                        })?;
+                    return Ok(Value::Vector {
+                        coord,
+                        values: std::sync::Arc::new(packed),
+                    });
+                }
                 let xs = obj
                     .get("v")
                     .and_then(|x| x.as_array())
@@ -458,11 +474,16 @@ impl serde::Serialize for TaggedRef<'_> {
                 m.serialize_entry("v", &TaggedPointRef(p))?;
             }
             Value::Vector { coord, values } => {
-                // serde_json's Map is a BTreeMap: keys serialize sorted, so
-                // "coord" precedes "t". Match the historical bytes.
+                // "coord" precedes "t", as the historical bytes had it.
                 m.serialize_entry("coord", coord.canonical_name())?;
                 m.serialize_entry("t", "vector")?;
-                m.serialize_entry("v", &TaggedVectorRef(values))?;
+                // ADR-XXXZ: packed coordinates write their buffer as one
+                // base64 payload ("b", little-endian); coordinates kept as
+                // `Value`s write the element list ("v") as before.
+                match values.to_le_bytes() {
+                    Some(bytes) => m.serialize_entry("b", &BASE64.encode(bytes))?,
+                    None => m.serialize_entry("v", &TaggedVectorRef(values))?,
+                }
             }
         }
         m.end()

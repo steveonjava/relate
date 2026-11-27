@@ -187,8 +187,8 @@ applied only after every segment has been scanned, and the highest segment's
 short magic is repaired only after every earlier segment has validated
 (ADR-0114). Open also validates the
 snapshot's format marker before WAL recovery — Parquet manifest
-`format_version` 1 to 4 (4 selects the store's immutable ontology object,
-ADR-0120); JSON `value_encoding` absent, 2 or 3 (3 adds the inline ontology
+`format_version` 1 to 8 (4, 6 and 8 select the store's immutable ontology
+object, ADR-0120; 7 and 8 carry compact vectors, ADR-XXXZ); JSON `value_encoding` absent, 2 or 3 (3 adds the inline ontology
 document) with `read_only`
 false — and an unsupported marker fails open leaving every WAL segment
 unchanged (ADR-0114). On open, WAL segments are scanned one decoded record at a

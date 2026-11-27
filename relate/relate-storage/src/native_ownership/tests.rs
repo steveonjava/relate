@@ -137,7 +137,7 @@ fn offline_adoption_recovers_pre_adr_snapshot_and_wal_without_lock_files() {
         serde_json::json!([{"id": 0, "labels": ["Person"],
                 "properties": {"age": 37, "name": "Ada"}}])
     );
-    assert_eq!(&frames[..8], crate::wal::MAGIC);
+    assert_eq!(&frames[..8], crate::version::wal::MIN_READABLE_MAGIC);
     let mut offset = 8;
     for (lsn, id, name, age) in [(1, 0, "Ada", 37), (2, 1, "Bob", 42)] {
         let crc = u32::from_le_bytes(frames[offset..offset + 4].try_into().unwrap());
@@ -400,12 +400,14 @@ fn reset_refuses_a_wal_aliasing_its_own_root() {
 fn wal_segment_magic_evidence_admits_both_readable_magics() {
     // ADR-0120 §4 / ADR-0090: ownership admission and the WAL scanner share
     // the registry's one readable-magic classification (ADR-0127 Decision
-    // 5), so an `MDBWAL02` segment is WAL evidence exactly like `MDBWAL01`,
-    // and a still-future magic is not.
+    // 5), so every readable magic — both WAL versions (ADR-XXXZ) and their
+    // ontology twins — is WAL evidence, and a still-future magic is not.
     for (magic, adopts) in [
+        (crate::version::wal::MIN_READABLE_MAGIC, true),
+        (crate::version::wal::LEGACY_ONTOLOGY_MAGIC, true),
         (crate::wal::MAGIC, true),
         (crate::version::wal::ONTOLOGY_MAGIC, true),
-        (b"MDBWAL03", false),
+        (b"MDBWAL05", false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("legacy");
