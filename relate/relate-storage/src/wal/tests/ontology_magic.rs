@@ -121,7 +121,7 @@ fn ontology_op_in_mdbwal01_segment_is_corruption_at_open_replay_and_record_read(
         assert!(matches!(err, Error::Storage(_)), "{err}");
         let msg = err.to_string();
         assert!(
-            msg.contains("ontology op in non-MDBWAL02 WAL segment"),
+            msg.contains("ontology op in a non-ontology WAL segment"),
             "{msg}"
         );
         assert!(msg.contains(path), "{msg}");

@@ -173,9 +173,10 @@ impl Wal {
             read_only,
             payload_cap,
             // Conservative default until the store layer reports the real
-            // ontology state: an active `MDBWAL02` segment means the WAL
-            // holds (or held) an ontology op, so keep writing `MDBWAL02`.
-            ontology_held: scan.current_magic == *ONTOLOGY_MAGIC,
+            // ontology state: an active ontology-twin segment (`MDBWAL02`
+            // or `MDBWAL04`) means the WAL holds (or held) an ontology op,
+            // so keep writing the ontology twin.
+            ontology_held: crate::version::wal::holds_ontology(&scan.current_magic),
             active_magic: scan.current_magic,
             source_released: false,
             #[cfg(test)]

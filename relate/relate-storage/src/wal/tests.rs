@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 #[path = "tests/encoded.rs"]
 mod encoded;
+#[path = "tests/encoding_version.rs"]
+mod encoding_version;
 #[path = "tests/follow.rs"]
 mod follow;
 #[path = "tests/lifecycle.rs"]

@@ -158,3 +158,10 @@ reader keeps its own.
   latency against ADR-0705's matrix numbers, and process RSS for the
   stored-form shrink; the structure-free scan vs matrix comparison
   recorded on the ticket before the PR.
+
+## Later references
+
+- Decision 5's deferred packed durable encoding is proposed in
+  [ADR-XXXZ](./XXXZ-compact-vector-encoding.md): the WAL and the Parquet
+  residual column write a vector's packed buffer as one base64 payload,
+  behind a new WAL magic and manifest version.

@@ -44,7 +44,7 @@ pub fn assert_checkpoint_format(
     let held = !matches!(expected, ExpectedOntology::Absent);
     match codec {
         relate_storage::SnapshotCodecKind::Parquet => {
-            assert_eq!(image["format_version"], if held { 6 } else { 5 });
+            assert_eq!(image["format_version"], if held { 8 } else { 7 });
             // A Parquet manifest publishes the ontology by reference
             // (`ontology_path`) — the referenced object's bytes are the
             // document, asserted verbatim, never just presence.

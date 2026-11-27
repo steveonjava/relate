@@ -142,8 +142,8 @@ fn set_without_checkpoint_survives_reopen_via_wal() {
 }
 
 /// Segment magic follows the ontology state (ADR-0120 §4/§8): the set
-/// rotates to `MDBWAL02`; after the drop, a checkpoint and the WAL recycle
-/// the store is back at manifest v3 / `value_encoding` 2 with `MDBWAL01`
+/// rotates to `MDBWAL04`; after the drop, a checkpoint and the WAL recycle
+/// the store is back at manifest v3 / `value_encoding` 2 with `MDBWAL03`
 /// segments only.
 #[test]
 fn drop_checkpoint_and_recycle_returns_the_store_to_the_plain_format() {
@@ -157,15 +157,15 @@ fn drop_checkpoint_and_recycle_returns_the_store_to_the_plain_format() {
         // The set's force-rotation leaves a closed segment, which schedules
         // a background checkpoint; this explicit checkpoint drains it, so
         // everything below is deterministic. The store now publishes the
-        // document and every remaining segment is MDBWAL02.
+        // document and every remaining segment is MDBWAL04.
         db.checkpoint().unwrap();
         assert_checkpoint_format(dir.path(), codec, ExpectedOntology::Document(DOC));
-        assert!(magics(dir.path(), codec).iter().all(|m| m == b"MDBWAL02"));
+        assert!(magics(dir.path(), codec).iter().all(|m| m == b"MDBWAL04"));
 
         db.commit_ontology_drop().unwrap();
         db.checkpoint().unwrap();
         assert_checkpoint_format(dir.path(), codec, ExpectedOntology::Absent);
-        assert_eq!(magics(dir.path(), codec), vec![*b"MDBWAL01"]);
+        assert_eq!(magics(dir.path(), codec), vec![*b"MDBWAL03"]);
 
         drop(db);
         let db = Database::open_with(&uri, opts(codec)).unwrap();

@@ -134,7 +134,7 @@ fn unreadable_parquet_versions_gate_before_wal_recovery() {
     let dir = tempfile::tempdir().unwrap();
     for target in parquet_stores(dir.path()) {
         checkpointed_store_with_torn_tail(&target);
-        for version in [7, 99] {
+        for version in [9, 99] {
             rewrite_manifest_version(&target, version);
             assert_failed_open_preserves_wal(
                 &target,

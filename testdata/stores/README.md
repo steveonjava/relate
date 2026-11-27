@@ -16,8 +16,9 @@ current-format checkpoint, WAL rotation — on the handles already open; the
 migration report is internal (`pub(crate)`) and no log line is emitted.
 The golden tests always copy a fixture into a temporary directory before
 opening, so the committed bytes here stay at their generating release's
-format. Both committed sets are already at the current format, so opening
-either one performs no migration.
+format. The `v0.8.0` and `v0.16.0` sets carry manifest v3 and the
+`v1.3.1-vectors` set manifest v5, all readable but no longer current, so
+opening a copy of any of them migrates it.
 
 ## v0.8.0/
 
@@ -130,3 +131,35 @@ turns them into 51N27 errors), and `ALTER DATABASE neo4j SET DEFAULT
 LANGUAGE CYPHER 5` moves from `PRE_CHECKPOINT` into the tail, which keeps
 `PutDatabase` tail coverage. The checkpoint then lands at `checkpoint_lsn`
 8 and the restored graph, catalog and database rows match the v0.8.0 set.
+
+## v1.3.1-vectors/
+
+Written by relate-db `1.3.1` built from `relatedb/relate` `main` at
+`55aa45ed` (the release before ADR-XXXZ's compact vector encoding), by
+`v1.3.1-vectors/make_fixture.py` (run with that build's Python package:
+`python make_fixture.py OUT_DIR`). It pins that a store
+holding vectors in both the snapshot and the WAL tail opens with a binary
+that writes the compact form, keeps every value, and migrates.
+
+- `parquet/` — Native directory, Parquet snapshot codec. Format markers:
+  `manifest.json` `"format_version": 5`, one `wal/00000002.log` segment
+  starting with `MDBWAL01`, the `.cypherlite.lock` root and wal markers.
+- `make_fixture.py` — the generator; it refuses a non-empty output
+  directory, so the set is never regenerated in place.
+- `expected.json` — every `:Doc` row (`id`, `grp`, the vector's
+  coordinates) as the generating binary read it back.
+
+Content (asserted by `relate/relate/tests/integration/golden_vector_store.rs`):
+
+- Vector index `doc_embedding` on `:Doc(e)` (4 dimensions, cosine, filter
+  property `grp`).
+- Checkpointed: FLOAT32, FLOAT64 (non-`f32`-exact coordinates), INT8 and
+  INT32 vectors.
+- WAL tail: a new FLOAT32 vector node, a vector rewrite, and an unrelated
+  property write — the tail's vectors are element lists (`"v"`).
+
+Recipe: create the index; create five `:Doc` nodes; `db.flush()`
+(checkpoint); create node 6, rewrite node 1's vector, set node 3's `grp`;
+read every row into `expected.json`; exit the process without closing
+(`os._exit(0)`) so the tail stays WAL-only; remove the `.cypherlite.writer`
+lease files the exit leaves behind.

@@ -214,7 +214,7 @@ fn empty_v3_ignores_retained_monoliths(
     // lists stay authoritative at it.
     assert_eq!(
         manifest.format_version,
-        crate::version::manifest::WIDE_VERSION
+        crate::version::manifest::COMPACT_VERSION
     );
     assert!(manifest.node_parts.is_empty() && manifest.rel_parts.is_empty());
     let bytes = snapshot_data_bytes(&target).unwrap();

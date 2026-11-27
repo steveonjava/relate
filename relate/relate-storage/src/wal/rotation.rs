@@ -56,6 +56,15 @@ impl Wal {
         self.close_active_segment(true)
     }
 
+    /// ADR-XXXZ: the active segment carries an older record encoding (a
+    /// store reopened by this binary). Rotate to a fresh current-encoding
+    /// segment — unconditionally, even with no commits yet, like
+    /// [`Wal::rotate_for_ontology_op`]; the ontology state carries over.
+    pub(super) fn rotate_to_current_encoding(&mut self) -> Result<()> {
+        self.ensure_writable()?;
+        self.close_active_segment(true)
+    }
+
     /// The rotation tail shared by [`Wal::rotate_inner`] and
     /// [`Wal::rotate_for_ontology_op`]: barrier the old data segment once
     /// (ADR-0077), close it out, and swap in the fresh segment.
@@ -89,8 +98,8 @@ impl Wal {
     }
 
     /// Open the next segment id and make it the append target. The new
-    /// segment starts with `MDBWAL02` while the store holds an ontology,
-    /// `MDBWAL01` otherwise (ADR-0120 §4).
+    /// segment starts with `MDBWAL04` while the store holds an ontology,
+    /// `MDBWAL03` otherwise (ADR-0120 §4, ADR-XXXZ).
     fn swap_to_fresh_segment(&mut self, sync_magic: bool) -> Result<()> {
         let next_id = self.inner.seg_id.checked_add(1).ok_or_else(|| {
             self.poisoned = true;

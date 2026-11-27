@@ -200,8 +200,8 @@ fn json_value_encoding_gate_precedes_wal_recovery() {
 fn parquet_format_version_gate_precedes_wal_recovery() {
     gate_precedes_wal_recovery(
         VersionGate::ParquetFormatVersion,
-        7,
-        "unsupported snapshot version 7",
+        9,
+        "unsupported snapshot version 9",
     );
 }
 

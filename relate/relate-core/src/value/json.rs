@@ -137,6 +137,16 @@ impl Value {
                     .and_then(|x| x.as_str())
                     .and_then(VectorCoordKind::from_canonical_name)
                     .ok_or_else(|| crate::Error::storage("invalid vector coordinate type"))?;
+                // ADR-XXXZ: the compact form carries the packed buffer.
+                if let Some(payload) = obj.get("b") {
+                    let coords = payload
+                        .as_str()
+                        .and_then(|text| super::compact_vector::decode(coord, text))
+                        .ok_or_else(|| {
+                            malformed("\"vector\" with a base64 \"b\" of whole coordinates")
+                        })?;
+                    return Ok(Value::vector(coord, coords));
+                }
                 let xs = obj
                     .get("v")
                     .and_then(|x| x.as_array())
@@ -465,7 +475,13 @@ impl serde::Serialize for TaggedRef<'_> {
                 // "coord" precedes "t". Match the historical bytes.
                 m.serialize_entry("coord", coord.canonical_name())?;
                 m.serialize_entry("t", "vector")?;
-                m.serialize_entry("v", &TaggedCoordsRef(coords))?;
+                // ADR-XXXZ: a vector in its kind's own family writes its
+                // packed buffer as one base64 payload ("b", little-endian);
+                // any other keeps the element list ("v") as before.
+                match super::compact_vector::encode(*coord, coords) {
+                    Some(payload) => m.serialize_entry("b", &payload)?,
+                    None => m.serialize_entry("v", &TaggedCoordsRef(coords))?,
+                }
             }
         }
         m.end()

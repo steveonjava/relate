@@ -343,9 +343,10 @@ impl Wal {
     /// owned payload as the frame as-is: no JSON is re-encoded and no size is
     /// re-checked here.
     ///
-    /// ADR-0120 §4: a record carrying an ontology op never lands in an
-    /// `MDBWAL01` segment — the WAL first rotates to a fresh `MDBWAL02`
-    /// segment.
+    /// ADR-0120 §4: a record carrying an ontology op never lands in a
+    /// non-ontology segment — the WAL first rotates to a fresh
+    /// `MDBWAL04` segment. ADR-XXXZ: no record lands in an older-encoding
+    /// segment (`MDBWAL01`/`MDBWAL02`) either.
     pub fn append_preflighted(&mut self, proof: WalPreflight) -> Result<AppendCommitStats> {
         self.ensure_writable()?;
         let WalPreflight {
@@ -359,6 +360,11 @@ impl Wal {
         }
         if encoded.ontology_op() && self.active_magic != *ONTOLOGY_MAGIC {
             self.rotate_for_ontology_op()?;
+        } else if !crate::version::wal::writes_current_encoding(&self.active_magic) {
+            // ADR-XXXZ: a store reopened on an older-encoding segment
+            // rotates before its first append, so a current-encoding
+            // record never lands where an older binary would replay it.
+            self.rotate_to_current_encoding()?;
         }
         let t0 = Instant::now();
         // The encoding time measured at admission folds into

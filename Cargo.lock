@@ -3174,6 +3174,7 @@ dependencies = [
 name = "relate-core"
 version = "1.4.1"
 dependencies = [
+ "base64",
  "chrono",
  "chrono-tz",
  "libc",

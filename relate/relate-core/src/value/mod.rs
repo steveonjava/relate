@@ -12,6 +12,7 @@ use relate_model::identifier::quote_identifier_shaped;
 use crate::temporal::Temporal;
 use crate::{Error, NodeId, RelId};
 
+mod compact_vector;
 mod depth;
 mod json;
 mod ordering;
