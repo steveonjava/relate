@@ -1,7 +1,10 @@
 //! Packed `f32` rows for vector SEARCH (ADR-0705): the follow-up ADR-0256
-//! deferred. A node vector index's candidates are kept as one contiguous
-//! `f32` row per node, so the scan walks packed coordinates instead of
-//! resolving every candidate's property map and walking its `Value` list.
+//! deferred. A node vector index's candidates are kept as one `f32` row per
+//! node, so the scan walks packed coordinates instead of resolving every
+//! candidate's property map and walking its `Value` list. An `f32`-family
+//! vector is already that row (ADR-0706), so the matrix shares the
+//! property's buffer rather than copying it; only rows narrowed from a
+//! list or another family own their coordinates.
 //!
 //! The matrix is a cache over the committed graph, never a second source of
 //! truth:
@@ -46,7 +49,7 @@ use super::access::visible_version;
 use super::build_counter::SharedCounter;
 use super::Graph;
 use crate::vector_similarity::value_coords;
-use relate_model::VectorCoordKind;
+use relate_model::{VectorCoordKind, VectorCoords};
 
 #[cfg(feature = "test-hooks")]
 static SERVED: SharedCounter = SharedCounter::new();
@@ -139,10 +142,29 @@ impl VectorMatrixSlot {
     }
 }
 
+/// One carrier's `f32`-exact coordinates.
+#[derive(Debug)]
+enum Row {
+    /// An `f32`-family vector's own buffer, shared with the property
+    /// value (ADR-0706): the matrix holds a reference, not a second copy.
+    Shared(Arc<[f32]>),
+    /// Coordinates narrowed from a list or another family.
+    Owned(Box<[f32]>),
+}
+
+impl Row {
+    fn coords(&self) -> &[f32] {
+        match self {
+            Row::Shared(coords) => coords,
+            Row::Owned(coords) => coords,
+        }
+    }
+}
+
 /// What one carrier contributes to the matrix.
 enum Packed {
     /// A row of `f32`-exact coordinates.
-    Row(Vec<f32>),
+    Row(Row),
     /// Not a candidate: not visible, no label, no property, the wrong
     /// length, or a coordinate the scan would skip on (a non-number or a
     /// non-finite number). The `Value` scan skips exactly these.
@@ -159,7 +181,7 @@ pub(crate) struct VectorMatrix {
     dim: usize,
     built_ts: u64,
     ids: Vec<NodeId>,
-    rows: Vec<f32>,
+    rows: Vec<Row>,
     pos: HashMap<NodeId, usize>,
     inexact: HashSet<NodeId>,
 }
@@ -182,7 +204,7 @@ impl VectorMatrix {
         self.ids
             .iter()
             .copied()
-            .zip(self.rows.chunks_exact(self.dim))
+            .zip(self.rows.iter().map(Row::coords))
     }
 
     fn apply(&mut self, id: NodeId, packed: Packed) {
@@ -190,13 +212,11 @@ impl VectorMatrix {
             Packed::Row(row) => {
                 self.inexact.remove(&id);
                 match self.pos.get(&id) {
-                    Some(&at) => {
-                        self.rows[at * self.dim..(at + 1) * self.dim].copy_from_slice(&row)
-                    }
+                    Some(&at) => self.rows[at] = row,
                     None => {
                         self.pos.insert(id, self.ids.len());
                         self.ids.push(id);
-                        self.rows.extend_from_slice(&row);
+                        self.rows.push(row);
                     }
                 }
             }
@@ -216,16 +236,11 @@ impl VectorMatrix {
         let Some(at) = self.pos.remove(&id) else {
             return;
         };
-        let last = self.ids.len() - 1;
-        if at != last {
-            let moved = self.ids[last];
-            self.ids[at] = moved;
-            self.rows
-                .copy_within(last * self.dim..(last + 1) * self.dim, at * self.dim);
+        self.ids.swap_remove(at);
+        self.rows.swap_remove(at);
+        if let Some(&moved) = self.ids.get(at) {
             self.pos.insert(moved, at);
         }
-        self.ids.pop();
-        self.rows.truncate(last * self.dim);
     }
 
     /// Whether this matrix can be brought current for a `dim`-length
@@ -253,7 +268,20 @@ fn pack_value(value: &Value, dim: usize) -> Packed {
     if coords.len() != dim {
         return Packed::Skip;
     }
-    // One row-construction rule (ADR-0706): every source narrows through
+    // An `f32`-family vector is already the row: share its buffer. The
+    // scan's one skip rule left for it is a non-finite coordinate.
+    if let Value::Vector {
+        coords: VectorCoords::F32(row),
+        ..
+    } = value
+    {
+        return if row.iter().all(|c| c.is_finite()) {
+            Packed::Row(Row::Shared(Arc::clone(row)))
+        } else {
+            Packed::Skip
+        };
+    }
+    // Every other source: one row-construction rule (ADR-0706): every source narrows through
     // the uniform reader with the canonical FLOAT32 exactness predicate —
     // an `f32` family narrows to itself (exact by construction), so no
     // per-family fast path is needed.
@@ -270,7 +298,7 @@ fn pack_value(value: &Value, dim: usize) -> Packed {
         row.push(narrowed);
     }
     if exact {
-        Packed::Row(row)
+        Packed::Row(Row::Owned(row.into_boxed_slice()))
     } else {
         Packed::Inexact
     }
@@ -401,6 +429,31 @@ mod tests {
 
     use super::*;
 
+    fn owned(xs: &[f32]) -> Packed {
+        Packed::Row(Row::Owned(xs.into()))
+    }
+
+    #[test]
+    fn an_f32_vector_row_shares_the_property_buffer() {
+        let buffer: Arc<[f32]> = Arc::from(vec![1.0_f32, 0.5]);
+        let value = Value::vector(
+            VectorCoordKind::Float32,
+            VectorCoords::F32(Arc::clone(&buffer)),
+        );
+        let Packed::Row(Row::Shared(row)) = pack_value(&value, 2) else {
+            panic!("an f32-family vector packs to its shared buffer");
+        };
+        assert!(Arc::ptr_eq(&row, &buffer), "no copy of the coordinates");
+        let float64 = Value::vector(
+            VectorCoordKind::Float64,
+            VectorCoords::from_f64(vec![1.0, 0.5]),
+        );
+        assert!(
+            matches!(pack_value(&float64, 2), Packed::Row(Row::Owned(r)) if *r == [1.0, 0.5]),
+            "another family narrows into an owned row"
+        );
+    }
+
     fn floats(xs: &[f64]) -> Value {
         Value::List(Arc::new(xs.iter().map(|&x| Value::Float(x)).collect()))
     }
@@ -408,7 +461,7 @@ mod tests {
     #[test]
     fn pack_value_mirrors_the_value_scans_skip_and_exactness_rules() {
         assert!(
-            matches!(pack_value(&floats(&[1.0, 0.5]), 2), Packed::Row(r) if r == vec![1.0, 0.5])
+            matches!(pack_value(&floats(&[1.0, 0.5]), 2), Packed::Row(r) if r.coords() == [1.0, 0.5])
         );
         assert!(
             matches!(pack_value(&floats(&[1.0]), 2), Packed::Skip),
@@ -442,10 +495,10 @@ mod tests {
     fn apply_keeps_rows_dense_across_updates_and_removals() {
         let mut m = VectorMatrix::new(2, 1);
         for id in 1..=4 {
-            m.apply(id, Packed::Row(vec![id as f32, 0.0]));
+            m.apply(id, owned(&[id as f32, 0.0]));
         }
         m.apply(2, Packed::Skip);
-        m.apply(3, Packed::Row(vec![30.0, 1.0]));
+        m.apply(3, owned(&[30.0, 1.0]));
         m.apply(1, Packed::Inexact);
         let mut rows: Vec<(NodeId, Vec<f32>)> = m.rows().map(|(id, r)| (id, r.to_vec())).collect();
         rows.sort_by_key(|(id, _)| *id);
